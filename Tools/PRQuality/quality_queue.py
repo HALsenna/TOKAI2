@@ -16,8 +16,12 @@ def main():
     p.add_argument("--unity-driver", type=Path, required=True)
     p.add_argument("--video-publisher", type=Path)
     p.add_argument("--publish", action="store_true")
+    p.add_argument("--publish-normal-video", action="store_true",
+                   help="also publish a checked Game View clip (requires --publish and explicit approval)")
     p.add_argument("--limit", type=int, choices=range(1, 11), default=2)
     a = p.parse_args()
+    if a.publish_normal_video and not a.publish:
+        p.error("--publish-normal-video requires --publish")
     if a.publish and not a.video_publisher:
         p.error("--publish requires --video-publisher")
     root = a.state.resolve()
@@ -65,6 +69,8 @@ def process(a, root):
                     cmd += ["--verify-only"]
                 if a.publish:
                     cmd += ["--publish", "--video-publisher", str(a.video_publisher.resolve(strict=True))]
+                if a.publish_normal_video:
+                    cmd += ["--publish-normal-video"]
                 with (run / "worker.log").open("w", encoding="utf-8") as log:
                     status = subprocess.run(cmd, cwd=root, stdout=log, stderr=subprocess.STDOUT).returncode
                 # Preserve proposed changes even when Codex cannot reach a clean result or publishing is disabled.

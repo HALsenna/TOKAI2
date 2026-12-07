@@ -1,8 +1,11 @@
+import argparse
+import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 from unity_driver_linux import parse_results
-from quality_loop import Blocked, eligible, media_url, reviewed, unity_result
+from quality_loop import Blocked, eligible, media_url, reviewed, run, unity_result
 
 HEAD = "a" * 40
 VERSION = "6000.6.6f1"
@@ -97,6 +100,66 @@ class GateTest(unittest.TestCase):
             f.write_text(xml)
             with self.assertRaises(ValueError):
                 parse_results(f)
+
+    def test_loop_repeats_review_and_unity_on_the_repaired_commit(self):
+        work = self.path / "work"
+        settings = work / "ProjectSettings"
+        settings.mkdir(parents=True)
+        (settings / "ProjectVersion.txt").write_text("m_EditorVersion: 6000.6.6f1")
+        driver = self.path / "driver"
+        driver.touch()
+        evidence = self.path / "evidence"
+        current, changed, reviewed_shas, unity_shas = [HEAD], [False], [], []
+        base, fixed = "b"*40, "c"*40
+        pr = {"head": {"repo": {"full_name": "HALsenna/TOKAI2"}, "ref": "codex/mobile", "sha": HEAD},
+              "base": {"ref": "plan-main", "sha": base}, "state": "open", "draft": False,
+              "title": "Mobile", "user": {"login": "HALsenna"}}
+
+        def fake(argv, cwd, **opts):
+            if argv[0] == "gh":
+                if "comments?per_page=100" in argv[-1]:
+                    return "[]"
+                return json.dumps(pr)
+            if argv[0] == "git":
+                action = argv[3]
+                if action == "rev-parse": return current[0]
+                if action == "status": return " M Assets/Game.cs" if changed[0] else ""
+                if action == "branch": return "codex/mobile"
+                if action == "remote": return "https://github.com/HALsenna/TOKAI2.git"
+                if action == "fetch" or action == "add": return ""
+                if action == "merge-base": return base
+                if action == "diff": return "Assets/Game.cs" if "--name-only" in argv else ""
+                if action == "commit":
+                    current[0], changed[0] = fixed, False
+                    return ""
+            if argv[0] == "codex":
+                target = Path(argv[argv.index("--output-last-message") + 1])
+                if "read-only" in argv:
+                    reviewed_shas.append(current[0])
+                    finding = {"title": "Rotation", "where": "Assets/Game.cs", "reason": "overflow", "test": "rotate"}
+                    result = {"findings": [finding] if current[0] == HEAD else []}
+                else:
+                    changed[0] = True
+                    result = {"summary": "Fix rotation"}
+                target.write_text(json.dumps(result))
+                return ""
+            if argv[0] == str(driver):
+                unity_shas.append(argv[2])
+                d = {"head_sha": argv[2], "editor_version": argv[3], "mode": "editor-play-mode",
+                     "executed": True, "scenarios":[{"name":"Test","result":"pass"}], "issues":[]}
+                (Path(argv[4]) / "unity.json").write_text(json.dumps(d))
+                return ""
+            raise AssertionError(argv)
+
+        args = argparse.Namespace(pr=6, worktree=str(work), evidence=str(evidence), unity_driver=str(driver),
+                                  video_publisher=None, publish=False, verify_only=False, max_fixes=3)
+        with patch("quality_loop.invoke", side_effect=fake):
+            run(args)
+        self.assertEqual(reviewed_shas, [HEAD, fixed])
+        self.assertEqual(unity_shas, [HEAD, fixed])
+        rows = [json.loads(line) for line in (evidence / "history.jsonl").read_text().splitlines()]
+        self.assertEqual([r["event"] for r in rows], ["review","unity","fix","review","unity","ready"])
+        self.assertEqual(rows[-1]["head"], fixed)
 
 if __name__ == "__main__":
     unittest.main()

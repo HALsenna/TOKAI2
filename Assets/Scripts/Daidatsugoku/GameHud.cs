@@ -120,8 +120,10 @@ namespace Daidatsugoku
                     320, portrait ? 96 : compact ? 74 : 48);
             foreach (Button button in buttons)
             {
-                RectTransform label = button.GetComponentInChildren<Text>().rectTransform;
-                Stretch(label);
+                // The action panel is inactive during handoff, guard turns, and results.
+                Text label = button.GetComponentInChildren<Text>(includeInactive: true);
+                if (label != null)
+                    Stretch(label.rectTransform);
             }
 
             Camera camera = Camera.main;

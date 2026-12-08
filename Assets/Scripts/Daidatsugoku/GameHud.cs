@@ -65,6 +65,7 @@ namespace Daidatsugoku
             cancelSkill = Button("カード選択を取消", sidebar, 20, 553, 320, game.CancelSkillSelection, 42);
             skillEscape = Button("カードで脱獄", sidebar, 20, 502, 320, game.ConfirmSkillEscape, 42);
 
+            BuildEditorialLayout(sidebar, canvasObject.GetComponent<RectTransform>());
             BuildHandPanel(canvasObject.transform);
             BuildMilestoneModals(canvasObject.transform);
             waiting = Panel("SpecificationWaitingPanel", canvasObject.transform, new Color(.03f, .05f, .09f, .96f)).gameObject;
@@ -80,7 +81,7 @@ namespace Daidatsugoku
             Button("次のプレイヤー開始", handoffCard, 100, 210, 400, game.ConfirmHandoff).gameObject.name = "ConfirmHandoff";
             result = Panel("ResultPanel", canvasObject.transform, new Color(.03f, .05f, .09f, .96f)).gameObject;
             RectTransform resultCard = CenterCard(result.transform, 680, 420);
-            resultText = Label("", resultCard, 35, 28, 610, 230, 25);
+            resultText = Label("", resultCard, 35, 28, 610, 230, 22);
             Button replay = Button("同じステージで再戦", resultCard, 90, 275, 500, game.RestartGame, 52);
             replay.gameObject.name = "ReplayStage01";
             Button("ステージ選択へ", resultCard, 90, 339, 500, game.ShowStageSelection, 46);
@@ -98,6 +99,8 @@ namespace Daidatsugoku
             GameObject historyObject = new("GuardHistoryRoot", typeof(RectTransform), typeof(GuardHistoryOverlay));
             historyOverlay = historyObject.GetComponent<GuardHistoryOverlay>();
             historyOverlay.Initialize(canvasObject.transform, game.Guard, font);
+            MoveEditorialHistoryButton();
+            game.SkillCardPresented += OnEditorialCardResolved;
             game.Changed += Refresh;
             game.GuardCardRevealed += OnGuardCardRevealed;
             Refresh();
@@ -138,7 +141,13 @@ namespace Daidatsugoku
                 string status = game.UsesTypedPrisoners && game.IsEliminated(p) ? "　脱落" : $"　盤上 {game.OnBoardCount(p)}　手元 {game.ReserveCount(p)}";
                 tally += $"P{p + 1}　{points}{status}\n";
             }
-            score.text += tally;
+            string[] scoreColors = { "#FF91A0", "#90CAFF", "#FFDF82", "#D8B8FF" };
+            for (int p = 0; p < game.PlayerCount; p++)
+            {
+                if (p > 0) score.text += p == 3 ? "\n" : "   ";
+                string value = game.IsEliminated(p) ? "脱落" : $"{game.Points(p)}/3";
+                score.text += $"<color={scoreColors[p]}>●</color> P{p + 1} {value}";
+            }
             message.text = game.Message;
             string actionState = game.ActionConsumed ? "消費済み" : game.ActionDeclared ? "宣言中" : "未消費";
             mode.text = $"通常行動：{actionState}\n選択：" + (game.Action switch { PlayerAction.PlacePrisoner => "囚人配置", PlayerAction.Move => "囚人移動", PlayerAction.PlaceFence => "柵設置", _ => "柵破壊" });
@@ -155,12 +164,12 @@ namespace Daidatsugoku
             remove.interactable = game.CanOperate && game.CanPerform(PlayerAction.RemoveFence);
             forward.gameObject.SetActive(!game.UsesTypedPrisoners || game.CanConfirmNormalEscape);
             forward.interactable = game.UsesTypedPrisoners ? game.CanConfirmNormalEscape : move.interactable && game.Action == PlayerAction.Move;
-            SetButtonText(forward, game.UsesTypedPrisoners ? "右端を越えて脱獄" : "右へ／脱獄 →");
+            SetButtonText(forward, "脱獄 →");
             endTurn.gameObject.SetActive(game.IsPlayerTurn && !game.IsSelectingSkillTarget && !selectingAbility);
             endTurn.interactable = game.CanEndTurn;
             SetButtonText(endTurn, game.ActionConsumed || !game.CanEndTurn ? "ターン終了" : "パス");
             showHand.interactable = !game.IsSelectingSkillTarget && !selectingAbility && !rosterOpen && game.IsPlayerTurn && game.Phase == TurnPhase.PlayerInput;
-            SetButtonText(showHand, game.InputPlayer >= 0 ? $"P{game.InputPlayer + 1} の手札を開く" : "手札を開く");
+            SetButtonText(showHand, "手札");
             RefreshHand();
             waiting.SetActive(game.Phase == TurnPhase.WaitingForSpecification);
             waitingText.text = game.Message;
@@ -170,6 +179,7 @@ namespace Daidatsugoku
             result.SetActive(game.State == GameState.Result);
             resultText.text = game.ResultMessage + (game.UsesTypedPrisoners ? "\n\n最終結果\n" + tally : "");
             RefreshMilestoneSidebar();
+            RefreshEditorialCard();
             historyOverlay.Refresh();
             stageSelection.Refresh();
         }
@@ -310,6 +320,7 @@ namespace Daidatsugoku
             if (game != null)
             {
                 game.Changed -= Refresh;
+                game.SkillCardPresented -= OnEditorialCardResolved;
                 game.GuardCardRevealed -= OnGuardCardRevealed;
             }
             if (font != null) Destroy(font);

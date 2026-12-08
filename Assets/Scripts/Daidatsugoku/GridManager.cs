@@ -241,8 +241,22 @@ namespace Daidatsugoku
             boardCamera.usePhysicalProperties = false;
             boardCamera.fieldOfView = verticalFov;
             Vector2Int output = CameraOutputSize();
-            float aspect = output.x * boardCamera.rect.width / (output.y * Mathf.Max(.01f, boardCamera.rect.height));
-            boardCamera.aspect = aspect;
+            // Fit to the approved board seat, independent of the output viewport.
+            // Extending the render into the old sidebar exposes the same tabletop:
+            // xFull = SeatLeft + SeatWidth * xSeat; camera pose and cell pixels do not move.
+            const float seatLeft = .29f, seatWidth = .71f;
+            bool editorial = game != null && game.UsesTypedPrisoners;
+            float fullAspect = output.x / (float)output.y;
+            float aspect = fullAspect * seatWidth;
+            boardCamera.rect = editorial ? new Rect(0, 0, 1, 1) : new Rect(seatLeft, 0, seatWidth, 1);
+            boardCamera.aspect = editorial ? fullAspect : aspect;
+            boardCamera.ResetProjectionMatrix();
+            if (editorial)
+            {
+                Matrix4x4 projection = boardCamera.projectionMatrix;
+                projection.m02 -= seatLeft;
+                boardCamera.projectionMatrix = projection;
+            }
             Quaternion seat = Quaternion.Euler(pitch, 0f, 0f);
             Vector3 forward = seat * Vector3.forward, up = seat * Vector3.up;
             Vector3 center = transform.position + Vector3.forward * (RowCount - 1) * Spacing * .5f;
@@ -280,7 +294,7 @@ namespace Daidatsugoku
             IncludeSquare(GuardWorldPosition(Field.GuardColumn, GuardSide.Top));
             IncludeSquare(GuardWorldPosition(Field.GuardColumn, GuardSide.Bottom));
 
-            // Preserve the existing sidebar and keep the physical board in view when space permits.
+            // Preserve the original safe board area even when the left side is also rendered.
             if (aspect >= 1f)
             {
                 float halfWidth = (Width + .6f) * Spacing * .5f;

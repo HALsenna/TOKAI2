@@ -14,6 +14,8 @@ namespace Daidatsugoku
         private List<Prisoner> starterGuardSnapshot;
         private bool StarterSkillRules => flowPolicy is Stage01SkillFlowPolicy;
         public bool IsSelectingSkillTarget => pendingSkill != null;
+        public SkillCardDefinition PendingSkillCard => pendingSkill;
+        public event System.Action<SkillCardDefinition> SkillCardPresented;
         public bool CanConfirmSkillEscape => pendingSkill is SkillMoveOneCard && TryGetSkillEscape(out _);
 
         internal bool HasSkillMove(int owner)

@@ -481,7 +481,13 @@ namespace Daidatsugoku
         }
         private void ResolveCard(CardActivation entry)
         {
-            try { if (!entry.Event.Cancelled) entry.Card.Resolve(this, entry.Owner, entry.Event); }
+            try
+            {
+                if (entry.Event.Cancelled) return;
+                entry.Card.Resolve(this, entry.Owner, entry.Event);
+                if (entry.Card is SkillMoveOneCard || entry.Card is SkillGuardRescueCard)
+                    SkillCardPresented?.Invoke(entry.Card);
+            }
             finally { Cards.Discard(entry.Card); }
         }
         private void ApplyOperation()

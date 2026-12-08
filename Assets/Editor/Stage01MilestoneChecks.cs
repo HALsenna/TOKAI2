@@ -225,6 +225,48 @@ public static class Stage01MilestoneChecks
             if (game != null) game.Guard.MonitoringSource = originalSource;
             Object.DestroyImmediate(watch);
         }
+        var editorial = CheckEditorialCard();
+        while (editorial.MoveNext()) yield return editorial.Current;
+    }
+
+    private static IEnumerator CheckEditorialCard()
+    {
+        Require(TryPlace(false), "Editorial test needs a placed prisoner.");
+        int owner = game.CurrentPlayer;
+        var piece = game.Prisoners.First(x => x.Owner == owner && x.IsOnBoard);
+        var move = AssetDatabase.LoadAssetAtPath<SkillMoveOneCard>("Assets/Settings/StarterSkillCards/MoveOne.asset");
+        Require(move != null, "Production card artwork test needs the real movement card.");
+        game.Cards.Reset(new SkillCardDefinition[] { move }, n => n - 1);
+        Require(game.DrawSkillCard(owner), "Draw starter card for visual check.");
+        Click(VisibleButton("手札"));
+        Click(VisibleButton("1マス移動"));
+        yield return null;
+        var shown = game.GetComponentsInChildren<RectTransform>(true).Single(x => x.name == "FeaturedSkillCard");
+        Require(game.IsSelectingSkillTarget && shown.gameObject.activeInHierarchy &&
+            shown.GetComponentsInChildren<Text>().Any(text => text.text == "1マス移動"),
+            "The selected card should be visible in the pink-frame presentation.");
+        Require(shown.GetComponentsInChildren<Graphic>().All(g => !g.raycastTarget),
+            "The featured card is presentation only; it must not intercept input.");
+        var cam=Camera.main;
+        Physics.SyncTransforms();
+        Canvas.ForceUpdateCanvases();
+        var p=cam.WorldToScreenPoint(piece.transform.position);
+        var data=new PointerEventData(EventSystem.current) { button=PointerEventData.InputButton.Left, position=p };
+        var hits=new List<RaycastResult>();
+        EventSystem.current.RaycastAll(data,hits);
+        Require(hits.Count>0 && hits[0].gameObject.GetComponent<Prisoner>()==piece,
+            "Editorial HUD must leave the selected prisoner pointer-accessible.");
+        ExecuteEvents.Execute(hits[0].gameObject,data,ExecuteEvents.pointerClickHandler);
+        int count=game.Hand(owner).Count;
+        Click(VisibleButton("選択を取消"));
+        yield return null;
+        Require(!game.IsSelectingSkillTarget && !shown.gameObject.activeInHierarchy && game.Hand(owner).Count==count,
+            "Cancel dismisses public preview without spending the private hand's card.");
+        Click(NamedButton("GuardHistoryButton"));
+        Require(game.GetComponentInChildren<GuardHistoryOverlay>(true).IsOpen,
+            "The moved history control must remain actionable.");
+        Click(NamedButton("GuardHistoryCloseButton"));
+        report.Add("Editorial HUD: pink card appears only during targeting, does not intercept prisoner input, cancels without spending, and history still opens.");
     }
 
     private static void CheckTypedRules()

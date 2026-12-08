@@ -43,6 +43,7 @@ namespace Daidatsugoku
 
         public bool IsOpen => overlay != null && overlay.activeSelf;
         public GuardHistoryTheme Theme => theme;
+        internal Button LauncherButton => launcher;
 
         public void Initialize(Transform canvas, GuardSystem monitoring, Font textFont)
         {

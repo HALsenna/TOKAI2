@@ -8,6 +8,7 @@ namespace Daidatsugoku
     {
         [SerializeField] private Shader boardShader;
         internal const float Spacing = 1.6f;
+        private const float CardPieceHeight = .13f, SpherePieceHeight = .4f;
         private readonly Dictionary<FenceBoundary, GameObject> fences = new();
         private readonly Dictionary<Color, Material> materials = new();
         private Transform generated;
@@ -142,26 +143,66 @@ namespace Daidatsugoku
             fences.Clear();
             generated = new GameObject("GeneratedBoard").transform;
             generated.SetParent(transform, false);
-            DesignATable.Build(this, generated);
+            bool printed = manager.UsesTypedPrisoners;
+            DesignATable.Build(this, generated, printed);
+            if (printed)
+            {
+                var corner = WorldPosition(new Vector2Int(0, RowCount - 1)) + new Vector3(-.25f,-.063f,.32f);
+                var title = Label("大脱獄", corner);
+                title.fontStyle = FontStyle.Bold;
+                title.characterSize = .33f;
+                title.color = new Color(.99f,.91f,.73f);
+                var edition = Label("STAGE 01", corner + Vector3.back * .75f);
+                edition.fontStyle = FontStyle.Bold;
+                edition.characterSize = .118f;
+                edition.color = new Color(.94f,.61f,.60f);
+            }
             foreach (FieldCell fieldCell in Field.Cells)
             {
                 Vector2Int cell = new(fieldCell.X, fieldCell.Y);
                 Color color = IsStartCell(cell) ? new Color(.18f, .44f, .28f) : new Color(.34f, .36f, .38f);
+                if (printed)
+                    color = IsStartCell(cell) ? new Color(.77f,.84f,.63f)
+                        : (cell.x + cell.y) % 2 == 0 ? new Color(.93f,.90f,.80f) : new Color(.88f,.86f,.76f);
                 GameObject tile = Primitive(PrimitiveType.Cube, CellName(cell), WorldPosition(cell), new Vector3(1.45f, .15f, 1.45f), color);
                 tile.AddComponent<GridCell>().Initialize(game, cell);
-                DrawCellFrame(cell);
-                Label(CellName(cell), WorldPosition(cell) + new Vector3(-.5f, .09f, -.5f));
-                if (IsStartCell(cell)) Label("START", WorldPosition(cell) + new Vector3(0, .09f, .15f));
+                if (printed)
+                {
+                    // The top face is the click surface; the printed strokes stay out of the input path.
+                    if (IsStartCell(cell))
+                    {
+                        var start = Label($"{(char)('A' + RowCount - 1 - cell.y)}  START",
+                            WorldPosition(cell) + new Vector3(0, .082f, -.24f));
+                        start.fontStyle = FontStyle.Bold;
+                        start.characterSize = .078f;
+                        start.color = new Color(.12f,.19f,.27f);
+                    }
+                }
+                else
+                {
+                    DrawCellFrame(cell);
+                    Label(CellName(cell), WorldPosition(cell) + new Vector3(-.5f, .09f, -.5f));
+                    if (IsStartCell(cell)) Label("START", WorldPosition(cell) + new Vector3(0, .09f, .15f));
+                }
             }
             foreach (FieldCell exit in Field.ExitCells)
             {
                 Vector3 edge = WorldPosition(new Vector2Int(exit.X, exit.Y)) + new Vector3(.8f, .1f, 0);
+                if (printed)
+                {
+                    var arrow = Label("→", edge + new Vector3(.29f, .0f, 0));
+                    arrow.color = new Color(.13f,.23f,.37f);
+                    arrow.characterSize = .23f;
+                    arrow.fontStyle = FontStyle.Bold;
+                    continue;
+                }
                 GameObject goal = Primitive(PrimitiveType.Cube, $"EscapeGoal_{exit.Y}", edge, new Vector3(.1f, .1f, 1.45f), new Color(.35f, .66f, .49f));
                 goal.GetComponent<Collider>().enabled = false;
             }
-            guardPost = Primitive(PrimitiveType.Cube, "GuardPost", transform.position, new Vector3(1.45f, .15f, 1.45f), new Color(.17f, .2f, .27f)).transform;
+            guardPost = Primitive(PrimitiveType.Cube, "GuardPost", transform.position, new Vector3(1.45f, .15f, 1.45f), printed ? new Color(.84f,.69f,.43f) : new Color(.17f,.2f,.27f)).transform;
             guardPost.GetComponent<Collider>().enabled = false;
             guardPostLabel = Label("看守", transform.position);
+            if (printed) guardPostLabel.color = new Color(.13f,.19f,.28f);
             // Do not show an invented initial position while field data is absent.
             guardPost.gameObject.SetActive(false); guardPostLabel.gameObject.SetActive(false);
             foreach (FieldCell cell in Field.InitialFences)
@@ -173,7 +214,24 @@ namespace Daidatsugoku
 
         public Prisoner CreatePrisoner(int owner, Vector2Int cell, Color color, PrisonerKind kind = PrisonerKind.Generic)
         {
-            GameObject piece = Primitive(PrimitiveType.Sphere, "Prisoner", WorldPosition(cell) + Vector3.up * .4f, Vector3.one * .35f, color);
+            bool paper = game.UsesTypedPrisoners;
+            Vector3 position = WorldPosition(cell) + Vector3.up * (paper ? CardPieceHeight : SpherePieceHeight);
+            GameObject piece = paper
+                ? Primitive(PrimitiveType.Cube, "Prisoner", position, new Vector3(.73f,.085f,.93f), color)
+                : Primitive(PrimitiveType.Sphere, "Prisoner", position, Vector3.one * .35f, color);
+            if (paper)
+            {
+                // The art moves with the same piece root and keeps its single input collider.
+                AddPiecePrint(piece.transform, "Ivory card stock", position + Vector3.up * .045f,
+                    new Vector3(.63f,.012f,.82f), new Color(.98f,.94f,.82f));
+                AddPiecePrint(piece.transform, "Owner color header", position + new Vector3(0,.054f,.313f),
+                    new Vector3(.60f,.012f,.16f), color);
+                var player = Label($"P{owner + 1}", position + new Vector3(0,.063f,.313f));
+                player.characterSize = .064f;
+                player.fontStyle = FontStyle.Bold;
+                player.color = new Color(.11f,.16f,.23f);
+                player.transform.SetParent(piece.transform, true);
+            }
             Prisoner prisoner = piece.AddComponent<Prisoner>();
             if (kind != PrisonerKind.Generic)
             {
@@ -186,9 +244,9 @@ namespace Daidatsugoku
                     PrisonerKind.Perfect => "完",
                     _ => "粗"
                 };
-                var mark = Label(glyph, piece.transform.position + Vector3.up * .191f);
+                var mark = Label(glyph, piece.transform.position + Vector3.up * (paper ? .062f : .191f));
                 mark.fontStyle = FontStyle.Bold;
-                mark.characterSize = .21f;
+                mark.characterSize = paper ? .165f : .21f;
                 mark.color = new Color(.06f, .075f, .1f);
                 mark.transform.SetParent(piece.transform, true);
                 mark.gameObject.layer = LayerMask.NameToLayer("Ignore Raycast");
@@ -197,13 +255,21 @@ namespace Daidatsugoku
             return prisoner;
         }
 
+        private void AddPiecePrint(Transform parent, string title, Vector3 position, Vector3 size, Color color)
+        {
+            var print = Primitive(PrimitiveType.Cube, title, position, size, color);
+            print.GetComponent<Collider>().enabled = false;
+            Destroy(print.GetComponent<Collider>());
+            print.transform.SetParent(parent, true);
+        }
+
         public bool PlaceFence(Vector2Int cell) => IsInside(cell) && PlaceFence(BoundaryOf(cell, CellEdge.North));
         public bool PlaceFence(FenceBoundary boundary)
         {
             Vector2Int cell = new(boundary.Column, boundary.Line);
             if (!IsValidBoundary(boundary) || IsFenceForbidden(cell) || HasFence(boundary)) return false;
             Vector3 position = WorldPosition(cell) + new Vector3(0, .3f, Spacing / 2);
-            GameObject fence = Primitive(PrimitiveType.Cube, $"Fence_{boundary}", position, new Vector3(1.45f, .45f, .12f), new Color(.58f, .33f, .14f));
+            GameObject fence = Primitive(PrimitiveType.Cube, $"Fence_{boundary}", position, new Vector3(1.45f, .45f, .12f), game.UsesTypedPrisoners ? new Color(.81f,.34f,.33f) : new Color(.58f,.33f,.14f));
             fence.AddComponent<FenceClick>().Initialize(game, boundary);
             fences.Add(boundary, fence);
             return true;
@@ -227,7 +293,7 @@ namespace Daidatsugoku
                 if (!occupied.Add(p.Cell)) throw new InvalidOperationException($"1マスに複数の囚人が存在します：{CellName(p.Cell)}");
             }
             foreach (Prisoner p in prisoners)
-                if (p.IsOnBoard) p.transform.position = WorldPosition(p.Cell) + Vector3.up * .4f;
+                if (p.IsOnBoard) p.transform.position = WorldPosition(p.Cell) + Vector3.up * (game.UsesTypedPrisoners ? CardPieceHeight : SpherePieceHeight);
         }
 
         private void FitCamera()
@@ -241,12 +307,12 @@ namespace Daidatsugoku
             boardCamera.usePhysicalProperties = false;
             boardCamera.fieldOfView = verticalFov;
             Vector2Int output = CameraOutputSize();
-            // Fit to the approved board seat, independent of the output viewport.
-            // Extending the render into the old sidebar exposes the same tabletop:
-            // xFull = SeatLeft + SeatWidth * xSeat; camera pose and cell pixels do not move.
-            const float seatLeft = .29f, seatWidth = .71f;
             bool editorial = game != null && game.UsesTypedPrisoners;
             float fullAspect = output.x / (float)output.y;
+            // A centered landscape board with room for the editorial card at lower left.
+            // Retain more left-hand space on narrow screens and the old viewport on other stages.
+            float seatLeft = editorial && fullAspect >= 1.55f ? .12f : .29f;
+            float seatWidth = 1f - seatLeft;
             float aspect = fullAspect * seatWidth;
             boardCamera.rect = editorial ? new Rect(0, 0, 1, 1) : new Rect(seatLeft, 0, seatWidth, 1);
             boardCamera.aspect = editorial ? fullAspect : aspect;

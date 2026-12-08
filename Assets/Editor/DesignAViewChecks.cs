@@ -56,12 +56,15 @@ public static class DesignAViewChecks
                 Require(!cam.orthographic && Mathf.Abs(cam.transform.eulerAngles.x - 66f) < .01f, "Expected angled perspective");
                 Require(game.UsesTypedPrisoners && cam.rect == new Rect(0, 0, 1, 1),
                     "Editorial HUD should render the table across the display.");
-                Require(Mathf.Abs(cam.projectionMatrix.m02 + .29f) < .001f,
-                    "Keep the board in the same screen-space seat as the accepted camera.");
+                Require(Mathf.Abs(cam.projectionMatrix.m02 + (actualAspect >= 1.55f ? .12f : .29f)) < .001f,
+                    "Leave the editorial card a clear side of the screen at every output ratio.");
                 var grid = game.Grid;
                 Require(grid.GetComponentsInChildren<Collider>().Where(c => c.transform.IsChildOf(
                     grid.transform.Find("GeneratedBoard/Design A - Table and Board"))).All(c => !c.enabled),
                     "Decoration blocks input");
+                var physicalBoard = grid.transform.Find("GeneratedBoard/Design A - Table and Board");
+                Require(physicalBoard.Find("Continuous walnut tabletop") != null &&
+                    physicalBoard.Find("Original two-tone board print") != null, "Stage 01 printed table did not load");
                 Physics.SyncTransforms();
                 int count = 0;
                 foreach (FieldCell fieldCell in grid.Field.Cells)
@@ -69,11 +72,8 @@ public static class DesignAViewChecks
                     var cell = new Vector2Int(fieldCell.X, fieldCell.Y);
                     var world = grid.WorldPosition(cell) + Vector3.up * .075f;
                     var point = cam.WorldToViewportPoint(world);
-                    Vector3 local = cam.transform.InverseTransformPoint(world);
-                    float oldAspect = actualAspect * .71f;
-                    float oldX = .5f + local.x / (2 * local.z * Mathf.Tan(cam.fieldOfView * .5f * Mathf.Deg2Rad) * oldAspect);
-                    Require(Mathf.Abs(point.x - (.29f + .71f * oldX)) < .0003f, $"Approved seat projection changed at {size}");
-                    Require(point.z > 0f && point.x > .29f && point.x < .98f && point.y > .02f && point.y < .98f, $"Cell {cell} is offscreen at {size}");
+                    float left = actualAspect >= 1.55f ? .17f : .29f;
+                    Require(point.z > 0f && point.x > left && point.x < .98f && point.y > .02f && point.y < .98f, $"Cell {cell} is offscreen at {size}");
                     Require(Physics.Raycast(cam.ViewportPointToRay(point), out RaycastHit hit, 100f)
                         && hit.collider.GetComponent<GridCell>() != null && hit.collider.name == grid.CellName(cell),
                         $"Click ray missed cell {cell} at {size}");

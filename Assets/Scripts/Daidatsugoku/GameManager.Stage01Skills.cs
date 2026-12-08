@@ -189,7 +189,7 @@ namespace Daidatsugoku
         {
             var remaining = starterGuardSnapshot.FindAll(piece => !rescuedByCard.Contains(piece));
             starterGuardSnapshot = null;
-            try { Guard.ApplyMonitoringFailure(remaining); }
+            try { ApplyGuardFailure(remaining); }
             catch (System.Exception exception)
             {
                 Debug.LogException(exception);

@@ -153,8 +153,8 @@ public static class Stage01MilestoneChecks
 
         CheckTypedRules();
 
-        // No-winner fixture: only one non-Perfect prisoner remains; deterministic public
-        // watch reveal captures it. The configured skill deck is kept.
+        // No-winner fixture: the final Perfect prisoner survives the first real watch.
+        // The second real watch captures it. The configured skill deck is kept.
         var originalSource = game.Guard.MonitoringSource;
         var watch = ScriptableObject.CreateInstance<TurnCheckMonitoring>();
         watch.Card = PatrolCard.WatchAllCells;
@@ -163,7 +163,7 @@ public static class Stage01MilestoneChecks
             game.Guard.MonitoringSource = watch;
             game.RestartGame();
             int owner = game.CurrentPlayer;
-            var last = game.Prisoners.Single(p => p.Owner == owner && p.Kind == PrisonerKind.Talented);
+            var last = game.Prisoners.Single(p => p.Owner == owner && p.Kind == PrisonerKind.Perfect);
             var firstCell = game.Grid.Field.Cells.First();
             var fixtureCell = new Vector2Int(firstCell.X, firstCell.Y);
             foreach (var p in game.Prisoners.Where(p => p != last))
@@ -185,6 +185,23 @@ public static class Stage01MilestoneChecks
                 "Fixture's last piece should be visible to the actual guard vision implementation.");
             game.EndTurn();
             deadline = EditorApplication.timeSinceStartup + 10;
+            while (game.State != GameState.Handoff && game.State != GameState.Result && EditorApplication.timeSinceStartup < deadline)
+            {
+                if (game.IsGuardResponse || game.IsChainOpen) game.PassResponse();
+                yield return null;
+            }
+            Require(last.IsOnBoard && last.AbilityUsed && game.Round == 2 && game.Guard.PublicHistory.Count == 1,
+                "The full guard snapshot must consume Perfect protection without capturing its prisoner on first watch.");
+            Require(game.State == GameState.Handoff && game.PendingPlayer == owner, "First watch must hand off only to the survivor.");
+            game.ConfirmHandoff();
+            game.SelectPlaceFence();
+            var legalFence = game.Grid.Field.Cells.Select(c => new Vector2Int(c.X, c.Y))
+                .First(c => c.x != col && game.CanTargetCell(c));
+            game.OnCellClicked(legalFence);
+            Require(game.CanEndTurn && game.Guard.FindTargets(PatrolCard.WatchAllCells, game.Grid, game.Prisoners).Contains(last),
+                "Second watch must still see the now-unprotected prisoner.");
+            game.EndTurn();
+            deadline = EditorApplication.timeSinceStartup + 10;
             while (game.State != GameState.Result && EditorApplication.timeSinceStartup < deadline)
             {
                 if (game.IsGuardResponse || game.IsChainOpen) game.PassResponse();
@@ -201,7 +218,7 @@ public static class Stage01MilestoneChecks
             yield return null;
             CheckFreshMatch("Replay after no-winner result");
             Require(game.Guard.MonitoringSource == originalSource, "Replay after no winner no longer uses the fixture deck.");
-            report.Add("No-winner fixture: actual guard visibility and reveal capture the last prisoner, then uGUI replay reset.");
+            report.Add("No-winner fixture: actual watch first consumes Perfect defense, second captures the last prisoner; replay reset.");
         }
         finally
         {

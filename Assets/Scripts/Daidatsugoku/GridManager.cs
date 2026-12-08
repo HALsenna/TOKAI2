@@ -8,6 +8,7 @@ namespace Daidatsugoku
     {
         [SerializeField] private Shader boardShader;
         internal const float Spacing = 1.6f;
+        private const float CardPieceHeight = .165f, SpherePieceHeight = .4f;
         private readonly Dictionary<FenceBoundary, GameObject> fences = new();
         private readonly Dictionary<Color, Material> materials = new();
         private Transform generated;
@@ -18,6 +19,7 @@ namespace Daidatsugoku
         [SerializeField] private Camera boardCamera;
         private Vector2Int fittedOutput;
 
+        internal Texture2D OriginalBoardPrint { get; private set; }
         public FieldStage Field { get; private set; }
         public int Width => Field?.Width ?? 0;
         public int RowCount => Field?.Height ?? 0;
@@ -142,13 +144,16 @@ namespace Daidatsugoku
             fences.Clear();
             generated = new GameObject("GeneratedBoard").transform;
             generated.SetParent(transform, false);
+            OriginalBoardPrint = manager.UsesTypedPrisoners && Field.StageId == "01" ? DesignATable.Artwork("BoardStage01") : null;
             DesignATable.Build(this, generated);
+            bool showPrint = OriginalBoardPrint != null;
             foreach (FieldCell fieldCell in Field.Cells)
             {
                 Vector2Int cell = new(fieldCell.X, fieldCell.Y);
                 Color color = IsStartCell(cell) ? new Color(.18f, .44f, .28f) : new Color(.34f, .36f, .38f);
                 GameObject tile = Primitive(PrimitiveType.Cube, CellName(cell), WorldPosition(cell), new Vector3(1.45f, .15f, 1.45f), color);
                 tile.AddComponent<GridCell>().Initialize(game, cell);
+                if (showPrint) { tile.GetComponent<Renderer>().enabled = false; continue; }
                 DrawCellFrame(cell);
                 Label(CellName(cell), WorldPosition(cell) + new Vector3(-.5f, .09f, -.5f));
                 if (IsStartCell(cell)) Label("START", WorldPosition(cell) + new Vector3(0, .09f, .15f));
@@ -173,7 +178,18 @@ namespace Daidatsugoku
 
         public Prisoner CreatePrisoner(int owner, Vector2Int cell, Color color, PrisonerKind kind = PrisonerKind.Generic)
         {
-            GameObject piece = Primitive(PrimitiveType.Sphere, "Prisoner", WorldPosition(cell) + Vector3.up * .4f, Vector3.one * .35f, color);
+            bool paper = game.UsesTypedPrisoners;
+            Vector3 position = WorldPosition(cell) + Vector3.up * (paper ? CardPieceHeight : SpherePieceHeight);
+            GameObject piece = paper
+                ? Primitive(PrimitiveType.Cube, "Prisoner", position, new Vector3(.95f,.15f,1.17f), color)
+                : Primitive(PrimitiveType.Sphere, "Prisoner", position, Vector3.one * .35f, color);
+            if (paper)
+            {
+                var player = Label($"P{owner + 1}", position + new Vector3(0,.078f,.08f));
+                player.characterSize = .23f;
+                player.color = new Color(.10f,.075f,.06f);
+                player.transform.SetParent(piece.transform, true);
+            }
             Prisoner prisoner = piece.AddComponent<Prisoner>();
             if (kind != PrisonerKind.Generic)
             {
@@ -186,9 +202,9 @@ namespace Daidatsugoku
                     PrisonerKind.Perfect => "完",
                     _ => "粗"
                 };
-                var mark = Label(glyph, piece.transform.position + Vector3.up * .191f);
+                var mark = Label(glyph, piece.transform.position + (paper ? new Vector3(.28f,.079f,-.39f) : Vector3.up * .191f));
                 mark.fontStyle = FontStyle.Bold;
-                mark.characterSize = .21f;
+                mark.characterSize = paper ? .072f : .21f;
                 mark.color = new Color(.06f, .075f, .1f);
                 mark.transform.SetParent(piece.transform, true);
                 mark.gameObject.layer = LayerMask.NameToLayer("Ignore Raycast");
@@ -203,7 +219,7 @@ namespace Daidatsugoku
             Vector2Int cell = new(boundary.Column, boundary.Line);
             if (!IsValidBoundary(boundary) || IsFenceForbidden(cell) || HasFence(boundary)) return false;
             Vector3 position = WorldPosition(cell) + new Vector3(0, .3f, Spacing / 2);
-            GameObject fence = Primitive(PrimitiveType.Cube, $"Fence_{boundary}", position, new Vector3(1.45f, .45f, .12f), new Color(.58f, .33f, .14f));
+            GameObject fence = Primitive(PrimitiveType.Cube, $"Fence_{boundary}", position, new Vector3(1.45f, .45f, .12f), new Color(.58f,.33f,.14f));
             fence.AddComponent<FenceClick>().Initialize(game, boundary);
             fences.Add(boundary, fence);
             return true;
@@ -227,7 +243,7 @@ namespace Daidatsugoku
                 if (!occupied.Add(p.Cell)) throw new InvalidOperationException($"1マスに複数の囚人が存在します：{CellName(p.Cell)}");
             }
             foreach (Prisoner p in prisoners)
-                if (p.IsOnBoard) p.transform.position = WorldPosition(p.Cell) + Vector3.up * .4f;
+                if (p.IsOnBoard) p.transform.position = WorldPosition(p.Cell) + Vector3.up * (game.UsesTypedPrisoners ? CardPieceHeight : SpherePieceHeight);
         }
 
         private void FitCamera()
@@ -241,8 +257,22 @@ namespace Daidatsugoku
             boardCamera.usePhysicalProperties = false;
             boardCamera.fieldOfView = verticalFov;
             Vector2Int output = CameraOutputSize();
-            float aspect = output.x * boardCamera.rect.width / (output.y * Mathf.Max(.01f, boardCamera.rect.height));
-            boardCamera.aspect = aspect;
+            bool editorial = game != null && game.UsesTypedPrisoners;
+            float fullAspect = output.x / (float)output.y;
+            // With the original print installed, preserve the original centered camera.
+            // Otherwise retain the original PR baseline seat and leave room for editorial HUD.
+            float seatLeft = editorial && OriginalBoardPrint != null ? 0f : .29f;
+            float seatWidth = 1f - seatLeft;
+            float aspect = fullAspect * seatWidth;
+            boardCamera.rect = editorial ? new Rect(0, 0, 1, 1) : new Rect(seatLeft, 0, seatWidth, 1);
+            boardCamera.aspect = editorial ? fullAspect : aspect;
+            boardCamera.ResetProjectionMatrix();
+            if (editorial)
+            {
+                Matrix4x4 projection = boardCamera.projectionMatrix;
+                projection.m02 -= seatLeft;
+                boardCamera.projectionMatrix = projection;
+            }
             Quaternion seat = Quaternion.Euler(pitch, 0f, 0f);
             Vector3 forward = seat * Vector3.forward, up = seat * Vector3.up;
             Vector3 center = transform.position + Vector3.forward * (RowCount - 1) * Spacing * .5f;
@@ -280,14 +310,14 @@ namespace Daidatsugoku
             IncludeSquare(GuardWorldPosition(Field.GuardColumn, GuardSide.Top));
             IncludeSquare(GuardWorldPosition(Field.GuardColumn, GuardSide.Bottom));
 
-            // Preserve the existing sidebar and keep the physical board in view when space permits.
+            // Preserve the original safe board area even when the left side is also rendered.
             if (aspect >= 1f)
             {
-                float halfWidth = (Width + .6f) * Spacing * .5f;
-                float halfDepth = (RowCount + .5f) * Spacing * .5f;
+                float halfWidth = (OriginalBoardPrint != null ? DesignATable.PrintSize.x : Mathf.Max(8.9f,(Width + .6f) * Spacing)) * .5f;
+                float halfDepth = (OriginalBoardPrint != null ? DesignATable.PrintSize.y : Mathf.Max(6.34f,(RowCount + .5f) * Spacing)) * .5f;
                 for (int x = -1; x <= 1; x += 2)
                 for (int z = -1; z <= 1; z += 2)
-                    Include(center + new Vector3(halfWidth * x, -.073f, halfDepth * z), .035f, .055f, .075f);
+                    Include(center + new Vector3(halfWidth * x, -.073f, (OriginalBoardPrint != null ? .16f : 0f) + halfDepth * z), .035f, .055f, .075f);
             }
 
             boardCamera.transform.SetPositionAndRotation(aim - forward * distance, seat);

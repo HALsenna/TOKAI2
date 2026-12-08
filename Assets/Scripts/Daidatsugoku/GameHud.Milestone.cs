@@ -7,7 +7,7 @@ namespace Daidatsugoku
 {
     public sealed partial class GameHud
     {
-        private static readonly Color TurnOrange = new(1f, .57f, .18f);
+        private static readonly Color TurnOrange = new(1f, .49f, .11f);
         private static readonly Color TargetMint = new(.51f, 1f, .76f, .9f);
         private Text rosterTitle, rosterHint, abilityHint;
         private GameObject rosterPanel, handGate, abilityActions;
@@ -113,11 +113,11 @@ namespace Daidatsugoku
             selectReserve.gameObject.SetActive(isTyped && game.IsPlayerTurn && !choosingAbility && !game.IsSelectingSkillTarget);
             selectReserve.interactable = isTyped && game.CanPerform(PlayerAction.PlacePrisoner);
             SetButtonText(selectReserve, game.SelectedReservePrisoner == null
-                ? "配置する囚人を選ぶ" : "配置：" + game.SelectedReservePrisoner.DisplayName);
+                ? "囚人を配置" : "配置：" + game.SelectedReservePrisoner.DisplayName.Replace("な囚人", ""));
             startAbility.gameObject.SetActive(isTyped && game.IsPlayerTurn && !choosingAbility && !game.IsSelectingSkillTarget);
             var ability = isTyped && game.IsPlayerTurn && !choosingAbility && !game.IsSelectingSkillTarget ? AbilitySubject() : null;
             startAbility.interactable = ability != null;
-            SetButtonText(startAbility, ability == null ? "固有能力（使用不可）" : ability.DisplayName + "の能力");
+            SetButtonText(startAbility, "固有能力");
 
             abilityActions.SetActive(choosingAbility);
             if (choosingAbility)
@@ -241,6 +241,7 @@ namespace Daidatsugoku
         private void LateUpdate()
         {
             if (turn == null) return;
+            AnimateEditorialUi();
             if (resultCaptionAvailable && Time.unscaledTime >= resultCaptionUntil)
             {
                 resultCaptionAvailable = false;

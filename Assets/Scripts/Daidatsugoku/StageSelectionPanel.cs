@@ -4,7 +4,7 @@ using UnityEngine.UI;
 
 namespace Daidatsugoku
 {
-    /// <summary>Minimal pre-game selection. Unresolved stages stay visible but cannot start.</summary>
+    /// <summary>Pre-game setup, with a one-minute guide for the same-screen match.</summary>
     public sealed class StageSelectionPanel : MonoBehaviour
     {
         private GameManager game;
@@ -24,11 +24,17 @@ namespace Daidatsugoku
             card.transform.SetParent(transform, false); card.GetComponent<Image>().color = new Color(.17f, .21f, .24f);
             var rect = card.GetComponent<RectTransform>();
             rect.anchorMin = rect.anchorMax = new Vector2(.5f, .5f); rect.sizeDelta = new Vector2(840, 680);
-            Text("ステージ選択", rect, 25, 20, 790, 48, 30);
+            var title = Text("大脱獄　｜　ステージ選択", rect, 25, 18, 790, 47, 31);
+            title.fontStyle = FontStyle.Bold;
+            var intro = Text("はじめての人へ　同じ画面で3人対戦", rect, 25, 73, 790, 26, 20);
+            intro.color = new Color(1f, .68f, .34f);
+            intro.fontStyle = FontStyle.Bold;
+            Text("緑のSTARTから囚人を配置。1手番に配置・移動・柵のどれか1回。行の右端を越えると脱獄、合計3点で勝利。\n全員の手番が終わると看守が監視します。交代画面が出たら、次の人だけが操作してください。",
+                rect, 25, 107, 790, 65, 17);
             var scrollObject = new GameObject("StageScroll", typeof(RectTransform), typeof(ScrollRect));
-            scrollObject.transform.SetParent(rect, false); Place(scrollObject.GetComponent<RectTransform>(), 25, 84, 790, 380);
+            scrollObject.transform.SetParent(rect, false); Place(scrollObject.GetComponent<RectTransform>(), 25, 178, 790, 312);
             var viewport = new GameObject("Viewport", typeof(RectTransform), typeof(Image), typeof(RectMask2D));
-            viewport.transform.SetParent(scrollObject.transform, false); Place(viewport.GetComponent<RectTransform>(), 0, 0, 790, 380);
+            viewport.transform.SetParent(scrollObject.transform, false); Place(viewport.GetComponent<RectTransform>(), 0, 0, 790, 312);
             viewport.GetComponent<Image>().color = Color.clear;
             var content = new GameObject("Stages", typeof(RectTransform)); content.transform.SetParent(viewport.transform, false);
             Place(content.GetComponent<RectTransform>(), 0, 0, 790, game.Stages.Count * 76);
@@ -45,8 +51,8 @@ namespace Daidatsugoku
                 string id = stage.StageId; button.onClick.AddListener(() => game.SelectStage(id));
                 button.interactable = errors.Count == 0; choices.Add(button); index++;
             }
-            hint = Text("", rect, 25, 475, 790, 90, 20);
-            start = Button("StartSelectedStage", "このステージで開始", rect, 220, 590, 400, 52);
+            hint = Text("", rect, 25, 502, 790, 75, 20);
+            start = Button("StartSelectedStage", "このステージで開始", rect, 220, 589, 400, 52);
             start.onClick.AddListener(() => game.StartSelectedStage());
             Refresh();
         }

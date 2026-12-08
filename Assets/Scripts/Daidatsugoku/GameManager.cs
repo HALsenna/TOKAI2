@@ -52,8 +52,8 @@ namespace Daidatsugoku
         public TurnEvent Context => operation?.Trigger ?? guardEvent;
         public bool CanRetrySpecification => Phase == TurnPhase.WaitingForSpecification && blockedRetry != null;
         public bool IsPlayerTurn => State == GameState.Player1Turn || State == GameState.Player2Turn || State == GameState.Player3Turn || State == GameState.Player4Turn;
-        public bool CanOperate => !IsSelectingSkillTarget && IsPlayerTurn && Phase == TurnPhase.PlayerInput && !ActionConsumed && !ActionDeclared && operation == null;
-        public bool CanEndTurn => !IsSelectingSkillTarget && IsPlayerTurn && Phase == TurnPhase.PlayerInput && operation == null && OverflowPlayer < 0 && (ActionConsumed || !HasNormalAction());
+        public bool CanOperate => !IsEliminated(CurrentPlayer) && !IsSelectingSkillTarget && !IsSelectingPrisonerAbility && IsPlayerTurn && Phase == TurnPhase.PlayerInput && !ActionConsumed && !ActionDeclared && operation == null;
+        public bool CanEndTurn => !IsEliminated(CurrentPlayer) && !IsSelectingSkillTarget && !IsSelectingPrisonerAbility && IsPlayerTurn && Phase == TurnPhase.PlayerInput && operation == null && OverflowPlayer < 0 && (ActionConsumed || !HasNormalAction());
         public event System.Action Changed;
         public event System.Action<int> WinnerConfirmed;
 
@@ -111,7 +111,7 @@ namespace Daidatsugoku
         public void ShowStageSelection()
         {
             if (HistoryInputBlocked) return;
-            StopAllCoroutines(); ClearSkillSelection(); State = GameState.Setup; Phase = TurnPhase.Setup;
+            StopAllCoroutines(); ClearAbilitySelection(); ClearSkillSelection(); SelectedReservePrisoner = null; State = GameState.Setup; Phase = TurnPhase.Setup;
             IsSelectingStage = true;
             StageSelectionMessage = stageCatalogErrors.Count > 0 ? string.Join(" / ", stageCatalogErrors)
                 : stages.Count == 0 ? "ステージデータがありません。" : "ステージを選択してください。";
@@ -149,11 +149,11 @@ namespace Daidatsugoku
             }
             return FieldStageValidator.TryValidateForPlay(stage, out reason);
         }
-        public void Configure(int count, IEnumerable<SkillCardDefinition> deck, NormalActionRules actionRules = null, TurnFlowPolicy flowPolicy = null)
+        public void Configure(int count, IEnumerable<SkillCardDefinition> deck, NormalActionRules actionRules = null, TurnFlowPolicy flowPolicy = null, bool useTypedPrisoners = false)
         {
             if (count < 2 || count > 4) throw new ArgumentOutOfRangeException(nameof(count));
             playerCount = count; skillCards = new List<SkillCardDefinition>(deck ?? throw new ArgumentNullException(nameof(deck)));
-            this.actionRules = actionRules; this.flowPolicy = flowPolicy;
+            this.actionRules = actionRules; this.flowPolicy = flowPolicy; typedPrisonersRequested = useTypedPrisoners;
         }
         public IReadOnlyList<SkillCardDefinition> Hand(int player) => hands[player].AsReadOnly();
         public int EscapedCount(int owner) => escaped[owner];
@@ -172,7 +172,7 @@ namespace Daidatsugoku
                 WaitForSpecification(stageReason, RestartGame); return;
             }
             Grid.SetStage(SelectedStage); IsSelectingStage = false;
-            starterGuardSnapshot = null; rescuedByCard.Clear(); ClearSkillSelection();
+            starterGuardSnapshot = null; rescuedByCard.Clear(); ClearAbilitySelection(); ClearSkillSelection(); SelectedReservePrisoner = null;
             StopAllCoroutines(); ClearSelection();
             State = GameState.Setup; Phase = TurnPhase.Setup; Round = 1; Winner = -1;
             Message = ResultMessage = ""; ActionConsumed = ActionDeclared = resolving = beginningTurn = autoPassScheduled = guardTurnStarted = guardMonitoringResolved = false;
@@ -188,8 +188,7 @@ namespace Daidatsugoku
             }
             Grid.Build(this); Guard.ResetDeck(); Cards.Reset(skillCards, size => UnityEngine.Random.Range(0, size));
             Vision.TryResetPosition(out visionSetupReason);
-            for (int p = 0; p < PlayerCount; p++)
-                for (int i = 0; i < 3; i++) prisoners.Add(Grid.CreatePrisoner(p, new Vector2Int(0, p), Colors[p]));
+            CreateMatchRoster();
             Grid.RefreshPiecePositions(prisoners); turnIndex = 0; CurrentPlayer = order[0]; Notify();
         }
         public void RestartGame() { if (HistoryInputBlocked) return; InitializeGame(); StartFirstTurn(); }
@@ -201,7 +200,7 @@ namespace Daidatsugoku
         }
         private void BeginTurn(int player)
         {
-            CurrentPlayer = player; ActionConsumed = ActionDeclared = false; ClearSelection(); Action = PlayerAction.PlacePrisoner;
+            CurrentPlayer = player; ActionConsumed = ActionDeclared = false; ClearSelection(); SelectedReservePrisoner = null; Action = PlayerAction.PlacePrisoner;
             State = player switch { 0 => GameState.Player1Turn, 1 => GameState.Player2Turn, 2 => GameState.Player3Turn, _ => GameState.Player4Turn };
             Phase = TurnPhase.Draw; DrawAtTurnStart();
         }
@@ -209,7 +208,12 @@ namespace Daidatsugoku
         {
             Phase = TurnPhase.Draw; beginningTurn = true;
             bool drawn;
-            try { drawn = DrawSkillCard(CurrentPlayer); }
+            try
+            {
+                drawn = DrawSkillCard(CurrentPlayer);
+                if (drawn && UsesTypedPrisoners && HasTalentedPrisoner(CurrentPlayer) && Phase != TurnPhase.WaitingForSpecification)
+                    DrawSkillCard(CurrentPlayer);
+            }
             finally { beginningTurn = false; }
             if ((drawn || StarterSkillRules) && operation == null && Phase != TurnPhase.WaitingForSpecification) FinishEffects(UpdatePlayerInput);
         }
@@ -238,8 +242,14 @@ namespace Daidatsugoku
         }
 
         private bool CanDeploy(Vector2Int cell) => Grid.CanPlacePrisoner(cell) && (actionRules != null ? actionRules.CanDeploy(this, CurrentPlayer, cell) : boardRules.CanDeploy(CurrentPlayer, cell));
-        private bool CanMove(Prisoner p, Vector2Int cell) => p != null && p.Owner == CurrentPlayer && p.IsOnBoard && (actionRules != null ? actionRules.CanMove(this, p, cell) : boardRules.CanMove(p, cell));
-        private bool CanEscape(Prisoner p) => p != null && p.Owner == CurrentPlayer && p.IsOnBoard && (actionRules != null ? actionRules.CanEscape(this, p) : boardRules.CanEscape(p));
+        private bool CanMove(Prisoner p, Vector2Int cell) => p != null && p.Owner == CurrentPlayer && p.IsOnBoard &&
+            (UsesTypedPrisoners ? TryFindNormalTarget(p, cell, out _) :
+                (actionRules != null ? actionRules.CanMove(this, p, cell) : boardRules.CanMove(p, cell)));
+        private bool CanEscape(Prisoner p) => p != null && p.Owner == CurrentPlayer && p.IsOnBoard &&
+            (UsesTypedPrisoners ? TryFindNormalEscape(p, out _) :
+                (actionRules != null ? actionRules.CanEscape(this, p) : boardRules.CanEscape(p)));
+        public bool CanMovePrisonerTo(Prisoner p, Vector2Int destination) => CanOperate && CanMove(p, destination);
+        public bool CanEscapePrisoner(Prisoner p) => CanOperate && CanEscape(p);
         private bool CanFence(FenceBoundary boundary, bool place) => Grid.IsValidBoundary(boundary)
             && (!place || !Grid.IsFenceForbidden(new Vector2Int(boundary.Column, boundary.Line)))
             && (actionRules != null ? actionRules.CanChangeFence(this, CurrentPlayer, boundary, place) : boardRules.CanChangeFence(boundary, place));
@@ -269,27 +279,37 @@ namespace Daidatsugoku
         private void SelectAction(PlayerAction action)
         {
             if (HistoryInputBlocked || !CanPerform(action)) return;
-            ClearSelection(); Action = action; Say(action == PlayerAction.Move ? "自分の囚人を選択してください。" : "対象のマスまたは柵を選択してください。");
+            ClearSelection();
+            if (action != PlayerAction.PlacePrisoner) SelectedReservePrisoner = null;
+            Action = action;
+            Say(action == PlayerAction.Move ? "自分の囚人を選択してください。" :
+                action == PlayerAction.PlacePrisoner && UsesTypedPrisoners && SelectedReservePrisoner == null
+                    ? "未配置の囚人を選んでください。" : "対象のマスまたは柵を選択してください。");
         }
         public void OnPrisonerClicked(Prisoner prisoner)
         {
             if (HistoryInputBlocked) return;
+            if (IsSelectingPrisonerAbility) { ChooseAbilityTarget(prisoner); return; }
             if (IsSelectingSkillTarget) { SelectSkillPrisoner(prisoner); return; }
             if (!CanOperate || prisoner == null || !prisoners.Contains(prisoner) || !prisoner.IsOnBoard) return;
             if (Action != PlayerAction.Move) { OnCellClicked(prisoner.Cell); return; }
             if (selected != null && CanMove(selected, prisoner.Cell)) { MoveSelected(prisoner.Cell); return; }
-            if (prisoner.Owner != CurrentPlayer) return;
+            if (prisoner.Owner != CurrentPlayer || (UsesTypedPrisoners && !HasTypedNormalMove(prisoner))) return;
             ClearSelection(); selected = prisoner; prisoner.SetSelected(true); Say($"{Grid.CellName(prisoner.Cell)} の囚人を選択中。");
         }
         public void OnCellClicked(Vector2Int cell) { if (Grid.IsInside(cell)) OnCellClicked(cell, Grid.BoundaryOf(cell, CellEdge.North)); }
         public void OnCellClicked(Vector2Int cell, FenceBoundary boundary)
         {
             if (HistoryInputBlocked) return;
+            if (IsSelectingPrisonerAbility) { ChooseAbilityTarget(Grid.OccupantAt(cell)); return; }
             if (IsSelectingSkillTarget) { SelectSkillCell(cell); return; }
             if (!CanOperate || !Grid.IsInside(cell)) return;
             if (Action == PlayerAction.PlacePrisoner && CanDeploy(cell))
             {
-                var piece = prisoners.Find(p => p.Owner == CurrentPlayer && p.IsInReserve); if (piece == null) return;
+                var piece = UsesTypedPrisoners ? SelectedReservePrisoner : prisoners.Find(p => p.Owner == CurrentPlayer && p.IsInReserve);
+                if (piece == null) { if (UsesTypedPrisoners) Say("先に未配置の囚人を選んでください。"); return; }
+                if (piece.Owner != CurrentPlayer || !piece.IsInReserve) return;
+                SelectedReservePrisoner = null;
                 Declare(new TurnEvent(TurnEventKind.NormalAction, CurrentPlayer, action: Action, prisoner: piece, destination: cell), () => { if (CanDeploy(cell) && piece.IsInReserve) piece.Deploy(cell); });
             }
             else if (Action == PlayerAction.Move) MoveSelected(cell);
@@ -305,6 +325,11 @@ namespace Daidatsugoku
         {
             if (!CanMove(selected, destination)) return;
             Prisoner piece = selected;
+            if (UsesTypedPrisoners)
+            {
+                if (TryFindNormalTarget(piece, destination, out var direction)) DeclareTypedMove(piece, direction);
+                return;
+            }
             Prisoner stationary = Grid.OccupantAt(destination, piece);
             if (stationary != null && ActiveCollisionResolver == null)
             {
@@ -323,6 +348,11 @@ namespace Daidatsugoku
         public void MoveRightOrEscape()
         {
             if (HistoryInputBlocked || !CanOperate || Action != PlayerAction.Move || selected == null) return;
+            if (UsesTypedPrisoners)
+            {
+                if (TryFindNormalEscape(selected, out var direction)) DeclareTypedMove(selected, direction);
+                return;
+            }
             if (!Grid.IsExitCell(selected.Cell)) { MoveSelected(selected.Cell + Vector2Int.right); return; }
             if (!CanEscape(selected)) return;
             Prisoner piece = selected;
@@ -335,7 +365,7 @@ namespace Daidatsugoku
 
         public bool CanUseCard(int owner, int index)
         {
-            if (IsSelectingSkillTarget || owner < 0 || owner >= PlayerCount || index < 0 || index >= hands[owner].Count || OverflowPlayer >= 0 || resolving || State == GameState.Result) return false;
+            if (IsSelectingPrisonerAbility || IsSelectingSkillTarget || owner < 0 || owner >= PlayerCount || IsEliminated(owner) || index < 0 || index >= hands[owner].Count || OverflowPlayer >= 0 || resolving || State == GameState.Result) return false;
             var card = hands[owner][index]; if (card.Immediate) return false;
             if (IsMonitoringContext(responseTrigger) && !card.CanInvalidateGuardMonitoring) return false;
             if (IsChainOpen)
@@ -428,12 +458,12 @@ namespace Daidatsugoku
                     foreach (var entry in responses.ResolutionOrder())
                     {
                         ResolveCard(entry);
-                        if (HoldUnspecifiedEffect()) return;
+                        if (State == GameState.Result || HoldUnspecifiedEffect()) return;
                     }
                 if (operation.InitialCard != null)
                 {
                     ResolveCard(operation.InitialCard);
-                    if (HoldUnspecifiedEffect()) return;
+                    if (State == GameState.Result || HoldUnspecifiedEffect()) return;
                 }
             }
             catch (Exception exception)
@@ -460,7 +490,7 @@ namespace Daidatsugoku
             if (complete.ConsumesAction)
             {
                 complete.Complete();
-                if (Phase == TurnPhase.WaitingForSpecification) return;
+                if (State == GameState.Result || Phase == TurnPhase.WaitingForSpecification) return;
                 ActionConsumed = true; ActionDeclared = false;
             }
             operation = null; responseTrigger = null;
@@ -492,6 +522,8 @@ namespace Daidatsugoku
         private void UpdatePlayerInput()
         {
             if (State == GameState.Result || !IsPlayerTurn || operation != null) return;
+            // An action/card can permanently remove the current owner's last piece.
+            if (IsEliminated(CurrentPlayer)) { AdvanceTurn(false); return; }
             Phase = TurnPhase.PlayerInput;
             if (!ActionConsumed && !HasNormalAction())
             {
@@ -508,8 +540,10 @@ namespace Daidatsugoku
         public void EndTurn() { if (!HistoryInputBlocked && CanEndTurn) AdvanceTurn(false); }
         private void AdvanceTurn(bool automatic)
         {
-            ClearSelection(); turnIndex++;
-            if (turnIndex < order.Count) { if (automatic) BeginTurn(order[turnIndex]); else RequestHandoff(order[turnIndex]); }
+            if (UsesTypedPrisoners && CheckVictory()) return;
+            ClearSelection(); SelectedReservePrisoner = null;
+            turnIndex = UsesTypedPrisoners ? NextLivingTurnIndex(turnIndex + 1) : turnIndex + 1;
+            if (turnIndex < order.Count) { if (automatic && !UsesTypedPrisoners) BeginTurn(order[turnIndex]); else RequestHandoff(order[turnIndex]); }
             else { State = GameState.GuardTurn; Phase = TurnPhase.GuardReveal; Notify(); BeginGuardTurn(); }
         }
         private void RequestHandoff(int player) { PendingPlayer = player; State = GameState.Handoff; Phase = TurnPhase.Handoff; Notify(); }
@@ -522,7 +556,9 @@ namespace Daidatsugoku
             guardTurnStarted = true;
             guardMonitoringResolved = false;
             guardMonitoringEvent = new TurnEvent(TurnEventKind.GuardMonitoring, -1, monitoringResult: card);
-            Phase = TurnPhase.GuardReveal; Say($"監視カード：{Guard.GetCardName(card)}（割り込み解決前）"); StartCoroutine(RevealGuard());
+            Phase = TurnPhase.GuardReveal; Say($"監視カード：{Guard.GetCardName(card)}（割り込み解決前）");
+            GuardCardRevealed?.Invoke(card);
+            StartCoroutine(RevealGuard());
         }
         private IEnumerator RevealGuard()
         {
@@ -542,7 +578,7 @@ namespace Daidatsugoku
             {
                 OpenStarterGuardResponses(targets); return;
             }
-            try { Guard.ApplyMonitoringFailure(targets); }
+            try { ApplyGuardFailure(targets); }
             catch (Exception exception)
             {
                 Debug.LogException(exception);
@@ -594,18 +630,26 @@ namespace Daidatsugoku
             if (guardEvent == null) return;
             var completed = guardEvent; guardEvent = null;
             if (starterGuardSnapshot != null) { NextGuardOwner(); return; }
-            if (!completed.Cancelled) Guard.ApplyMonitoringFailure(completed.CaptureTargets);
+            if (!completed.Cancelled) ApplyGuardFailure(completed.CaptureTargets);
             Grid.RefreshPiecePositions(prisoners); if (!CheckVictory()) NextGuardOwner();
         }
         private void FinishGuardTurn()
         {
             if (State != GameState.GuardTurn) return;
             guardEvent = null; if (CheckVictory()) return;
-            guardTurnStarted = false; Round++; turnIndex = 0; RequestHandoff(order[0]);
+            guardTurnStarted = false; Round++; turnIndex = UsesTypedPrisoners ? NextLivingTurnIndex(0) : 0; RequestHandoff(order[turnIndex]);
         }
         public void ConfirmEscape(Prisoner piece)
         {
             if (State == GameState.Result || piece == null || !prisoners.Contains(piece) || !piece.IsOnBoard || confirmedEscapes.Contains(piece)) return;
+            if (UsesTypedPrisoners)
+            {
+                piece.Escape(); escaped[piece.Owner]++;
+                escapePoints[piece.Owner] += piece.Kind == PrisonerKind.Great ? 2 : 1;
+                if (escapePoints[piece.Owner] >= 3) FinishTypedMatch(piece.Owner);
+                else if (!resolving && operation == null) Notify();
+                return;
+            }
             confirmedEscapes.Add(piece);
             if (!resolving && operation == null) { CommitEscapes(); CheckVictory(); Notify(); }
         }
@@ -618,6 +662,12 @@ namespace Daidatsugoku
         {
             if (State == GameState.Result) return true;
             if (operation != null || resolving) return false;
+            if (UsesTypedPrisoners)
+            {
+                for (int owner = 0; owner < PlayerCount; owner++)
+                    if (!IsEliminated(owner)) return false;
+                FinishTypedMatch(-1); return true;
+            }
             int winner = -1;
             for (int owner = 0; owner < PlayerCount; owner++) if (escaped[owner] >= 3)
             {

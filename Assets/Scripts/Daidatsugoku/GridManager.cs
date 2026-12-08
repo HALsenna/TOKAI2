@@ -171,11 +171,29 @@ namespace Daidatsugoku
             FitCamera();
         }
 
-        public Prisoner CreatePrisoner(int owner, Vector2Int cell, Color color)
+        public Prisoner CreatePrisoner(int owner, Vector2Int cell, Color color, PrisonerKind kind = PrisonerKind.Generic)
         {
             GameObject piece = Primitive(PrimitiveType.Sphere, "Prisoner", WorldPosition(cell) + Vector3.up * .4f, Vector3.one * .35f, color);
             Prisoner prisoner = piece.AddComponent<Prisoner>();
-            prisoner.Initialize(game, owner, cell, color);
+            if (kind != PrisonerKind.Generic)
+            {
+                string glyph = kind switch
+                {
+                    PrisonerKind.Great => "偉",
+                    PrisonerKind.Fast => "俊",
+                    PrisonerKind.Eccentric => "偏",
+                    PrisonerKind.Talented => "有",
+                    PrisonerKind.Perfect => "完",
+                    _ => "粗"
+                };
+                var mark = Label(glyph, piece.transform.position + Vector3.up * .191f);
+                mark.fontStyle = FontStyle.Bold;
+                mark.characterSize = .21f;
+                mark.color = new Color(.06f, .075f, .1f);
+                mark.transform.SetParent(piece.transform, true);
+                mark.gameObject.layer = LayerMask.NameToLayer("Ignore Raycast");
+            }
+            prisoner.Initialize(game, owner, cell, color, kind: kind);
             return prisoner;
         }
 

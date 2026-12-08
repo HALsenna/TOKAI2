@@ -7,7 +7,7 @@ using UnityEngine.UI;
 namespace Daidatsugoku
 {
     // Prototype UI is built at runtime; no inspector wiring is required.
-    public sealed class GameHud : MonoBehaviour
+    public sealed partial class GameHud : MonoBehaviour
     {
         private static readonly Color Surface = new(.12f, .15f, .18f);
         private static readonly Color Card = new(.17f, .21f, .24f);
@@ -43,24 +43,30 @@ namespace Daidatsugoku
 
             RectTransform sidebar = Panel("Sidebar", canvasObject.transform, new Color(.06f, .09f, .14f, .98f));
             sidebar.anchorMax = new Vector2(.29f, 1);
-            Label("大脱獄", sidebar, 20, 20, 320, 50, 34);
-            turn = Label("", sidebar, 20, 78, 320, 60, 23);
-            score = Label("", sidebar, 20, 142, 330, 100, 18);
-            mode = Label("", sidebar, 20, 250, 320, 50, 20);
+            Label("大脱獄", sidebar, 20, 15, 320, 38, 28);
+            turn = Label("", sidebar, 20, 58, 350, 56, 31);
+            turn.fontStyle = FontStyle.Bold;
+            Outline captionBorder = turn.gameObject.AddComponent<Outline>();
+            captionBorder.effectColor = Color.white;
+            captionBorder.effectDistance = new Vector2(2, -2);
+            score = Label("", sidebar, 20, 124, 345, 113, 18);
+            mode = Label("", sidebar, 20, 236, 335, 55, 18);
             actions = new GameObject("ActionPanel", typeof(RectTransform));
             actions.transform.SetParent(sidebar, false); Stretch(actions.GetComponent<RectTransform>());
-            deploy = Button("囚人配置", actions.transform, 20, 310, 320, game.SelectPlacePrisoner, 42);
-            move = Button("囚人移動", actions.transform, 20, 358, 320, game.SelectMove, 42);
-            place = Button("柵設置", actions.transform, 20, 406, 320, game.SelectPlaceFence, 42);
-            remove = Button("柵破壊", actions.transform, 20, 454, 320, game.SelectRemoveFence, 42);
+            deploy = Button("囚人配置", actions.transform, 20, 298, 320, game.SelectPlacePrisoner, 42);
+            move = Button("囚人移動", actions.transform, 20, 345, 320, game.SelectMove, 42);
+            place = Button("柵設置", actions.transform, 20, 440, 154, game.SelectPlaceFence, 42);
+            remove = Button("柵破壊", actions.transform, 186, 440, 154, game.SelectRemoveFence, 42);
             forward = Button("右へ／脱獄 →", actions.transform, 20, 502, 320, game.MoveRightOrEscape, 42);
             endTurn = Button("ターン終了", sidebar, 20, 553, 320, game.EndTurn, 42);
             showHand = Button("手札", sidebar, 20, 601, 320, ToggleHand, 42);
-            message = Label("", sidebar, 20, 655, 320, 118, 18);
+            message = Label("", sidebar, 20, 650, 335, 124, 18);
+            BuildMilestoneSidebar(sidebar, canvasObject.GetComponent<RectTransform>());
             cancelSkill = Button("カード選択を取消", sidebar, 20, 553, 320, game.CancelSkillSelection, 42);
             skillEscape = Button("カードで脱獄", sidebar, 20, 502, 320, game.ConfirmSkillEscape, 42);
 
             BuildHandPanel(canvasObject.transform);
+            BuildMilestoneModals(canvasObject.transform);
             waiting = Panel("SpecificationWaitingPanel", canvasObject.transform, new Color(.03f, .05f, .09f, .96f)).gameObject;
             RectTransform waitingCard = CenterCard(waiting.transform, 760, 460);
             Label("仕様・設定の確認待ち", waitingCard, 30, 25, 700, 45, 28);
@@ -68,14 +74,16 @@ namespace Daidatsugoku
             retrySpecification = Button("設定を再確認", waitingCard, 35, 365, 330, game.RetryPendingSpecification);
             Button("対局を初期化", waitingCard, 395, 365, 330, game.RestartGame);
 
-            handoff = Panel("HandoffPanel", canvasObject.transform, new Color(.03f, .05f, .09f, .96f)).gameObject;
+            handoff = Panel("HandoffPanel", canvasObject.transform, new Color(.03f, .05f, .09f, 1f)).gameObject;
             RectTransform handoffCard = CenterCard(handoff.transform);
             handoffText = Label("", handoffCard, 30, 35, 540, 140, 28);
-            Button("次のプレイヤー開始", handoffCard, 100, 210, 400, game.ConfirmHandoff);
+            Button("次のプレイヤー開始", handoffCard, 100, 210, 400, game.ConfirmHandoff).gameObject.name = "ConfirmHandoff";
             result = Panel("ResultPanel", canvasObject.transform, new Color(.03f, .05f, .09f, .96f)).gameObject;
-            RectTransform resultCard = CenterCard(result.transform);
-            resultText = Label("", resultCard, 30, 35, 540, 140, 28);
-            Button("ステージ選択へ", resultCard, 100, 210, 400, game.ShowStageSelection);
+            RectTransform resultCard = CenterCard(result.transform, 680, 420);
+            resultText = Label("", resultCard, 35, 28, 610, 230, 25);
+            Button replay = Button("同じステージで再戦", resultCard, 90, 275, 500, game.RestartGame, 52);
+            replay.gameObject.name = "ReplayStage01";
+            Button("ステージ選択へ", resultCard, 90, 339, 500, game.ShowStageSelection, 46);
             handoff.SetActive(false); result.SetActive(false); waiting.SetActive(false); handPanel.SetActive(false);
 
             var stageObject = new GameObject("StageSelectionPanel", typeof(RectTransform), typeof(StageSelectionPanel));
@@ -91,6 +99,7 @@ namespace Daidatsugoku
             historyOverlay = historyObject.GetComponent<GuardHistoryOverlay>();
             historyOverlay.Initialize(canvasObject.transform, game.Guard, font);
             game.Changed += Refresh;
+            game.GuardCardRevealed += OnGuardCardRevealed;
             Refresh();
         }
 
@@ -120,40 +129,47 @@ namespace Daidatsugoku
 
         private void Refresh()
         {
-            turn.text = game.State switch
+            RefreshCaption();
+            score.text = game.Round > 0 ? $"ラウンド {game.Round}\n" : "";
+            string tally = "";
+            for (int p = 0; p < game.PlayerCount; p++)
             {
-                GameState.Setup => "準備中",
-                GameState.Handoff => $"ラウンド {game.Round}：交代待ち",
-                GameState.GuardTurn => $"ラウンド {game.Round}：看守ターン",
-                GameState.Result => "ゲーム終了",
-                _ => $"ラウンド {game.Round}：P{game.CurrentPlayer + 1}"
-            };
-            score.text = "";
-            for (int p = 0; p < game.PlayerCount; p++) score.text += $"P{p + 1}　脱獄 {game.EscapedCount(p)}/3　盤上 {game.OnBoardCount(p)} 手元 {game.ReserveCount(p)}\n";
+                string points = game.UsesTypedPrisoners ? $"{game.Points(p)}点" : $"脱獄 {game.EscapedCount(p)}/3";
+                string status = game.UsesTypedPrisoners && game.IsEliminated(p) ? "　脱落" : $"　盤上 {game.OnBoardCount(p)}　手元 {game.ReserveCount(p)}";
+                tally += $"P{p + 1}　{points}{status}\n";
+            }
+            score.text += tally;
             message.text = game.Message;
             string actionState = game.ActionConsumed ? "消費済み" : game.ActionDeclared ? "宣言中" : "未消費";
             mode.text = $"通常行動：{actionState}\n選択：" + (game.Action switch { PlayerAction.PlacePrisoner => "囚人配置", PlayerAction.Move => "囚人移動", PlayerAction.PlaceFence => "柵設置", _ => "柵破壊" });
-            actions.SetActive(game.IsPlayerTurn && !game.IsSelectingSkillTarget);
+            bool selectingAbility = game.IsSelectingPrisonerAbility;
+            actions.SetActive(game.IsPlayerTurn && !game.IsSelectingSkillTarget && !selectingAbility);
+            deploy.gameObject.SetActive(!game.UsesTypedPrisoners);
+            if (game.IsPlayerTurn && game.UsesTypedPrisoners && game.SelectedPrisoner != null && game.Action == PlayerAction.Move)
+                mode.text = $"通常行動：{actionState}\n移動：{game.SelectedPrisoner.DisplayName}";
             cancelSkill.gameObject.SetActive(game.IsSelectingSkillTarget);
             skillEscape.gameObject.SetActive(game.CanConfirmSkillEscape);
             deploy.interactable = game.CanOperate && game.CanPerform(PlayerAction.PlacePrisoner);
             move.interactable = game.CanOperate && game.CanPerform(PlayerAction.Move);
             place.interactable = game.CanOperate && game.CanPerform(PlayerAction.PlaceFence);
             remove.interactable = game.CanOperate && game.CanPerform(PlayerAction.RemoveFence);
-            forward.interactable = move.interactable && game.Action == PlayerAction.Move;
-            endTurn.gameObject.SetActive(game.IsPlayerTurn && !game.IsSelectingSkillTarget);
+            forward.gameObject.SetActive(!game.UsesTypedPrisoners || game.CanConfirmNormalEscape);
+            forward.interactable = game.UsesTypedPrisoners ? game.CanConfirmNormalEscape : move.interactable && game.Action == PlayerAction.Move;
+            SetButtonText(forward, game.UsesTypedPrisoners ? "右端を越えて脱獄" : "右へ／脱獄 →");
+            endTurn.gameObject.SetActive(game.IsPlayerTurn && !game.IsSelectingSkillTarget && !selectingAbility);
             endTurn.interactable = game.CanEndTurn;
             SetButtonText(endTurn, game.ActionConsumed || !game.CanEndTurn ? "ターン終了" : "パス");
-            showHand.interactable = !game.IsSelectingSkillTarget && game.State != GameState.Setup && game.State != GameState.Result;
+            showHand.interactable = !game.IsSelectingSkillTarget && !selectingAbility && !rosterOpen && game.IsPlayerTurn && game.Phase == TurnPhase.PlayerInput;
             SetButtonText(showHand, game.InputPlayer >= 0 ? $"P{game.InputPlayer + 1} の手札を開く" : "手札を開く");
             RefreshHand();
             waiting.SetActive(game.Phase == TurnPhase.WaitingForSpecification);
             waitingText.text = game.Message;
             retrySpecification.interactable = game.CanRetrySpecification;
             handoff.SetActive(game.State == GameState.Handoff);
-            handoffText.text = $"次のプレイヤー P{game.PendingPlayer + 1} へ\n交代してください。\n準備ができたら開始ボタンを押します。";
+            handoffText.text = $"P{game.PendingPlayer + 1} に交代\n\n前のプレイヤーは画面から離れてください。次の人だけが「開始」を押します。";
             result.SetActive(game.State == GameState.Result);
-            resultText.text = game.ResultMessage;
+            resultText.text = game.ResultMessage + (game.UsesTypedPrisoners ? "\n\n最終結果\n" + tally : "");
+            RefreshMilestoneSidebar();
             historyOverlay.Refresh();
             stageSelection.Refresh();
         }
@@ -163,17 +179,29 @@ namespace Daidatsugoku
         private void RefreshHand()
         {
             int inputPlayer = game.InputPlayer;
+            bool ordinary = game.IsPlayerTurn && game.Phase == TurnPhase.PlayerInput;
+            bool privateMode = game.UsesTypedPrisoners;
+            if (game.State is GameState.Handoff or GameState.Setup or GameState.Result || (game.State == GameState.GuardTurn && !ForcedHand))
+            {
+                forcedHandAcknowledged = false;
+                handVisible = false;
+            }
             if (inputPlayer != lastInputPlayer)
             {
                 lastInputPlayer = inputPlayer;
+                forcedHandAcknowledged = false;
+                handVisible = false;
                 if (inputPlayer >= 0) handOwner = inputPlayer;
                 handPage = 0;
             }
             if (game.OverflowPlayer >= 0) handOwner = game.OverflowPlayer;
             else if ((game.IsChainOpen || game.IsGuardResponse) && game.Responder >= 0) handOwner = game.Responder;
             handOwner = Mathf.Clamp(handOwner, 0, Mathf.Max(0, game.PlayerCount - 1));
-            bool canShow = game.State != GameState.Setup && game.State != GameState.Handoff && game.State != GameState.Result;
-            handPanel.SetActive(canShow && !game.IsSelectingSkillTarget && (handVisible || ForcedHand));
+            bool canShow = (ordinary || ForcedHand) && !game.IsSelectingPrisonerAbility && !rosterOpen;
+            bool gated = canShow && privateMode && ForcedHand && !forcedHandAcknowledged && !game.IsSelectingSkillTarget;
+            handGate.SetActive(gated);
+            gateTitle.text = $"P{handOwner + 1} の手札確認\nほかのプレイヤーは画面から離れてください。";
+            handPanel.SetActive(canShow && !gated && !game.IsSelectingSkillTarget && (handVisible || ForcedHand));
             closeHand.interactable = !ForcedHand;
             var cards = game.Hand(handOwner);
             int pages = Mathf.Max(1, Mathf.CeilToInt(cards.Count / (float)CardsPerPage));
@@ -186,8 +214,8 @@ namespace Daidatsugoku
                 : cards.Count == 0 ? "手札はありません。" : "発動条件を満たすカードを選択できます。";
             for (int p = 0; p < playerHands.Length; p++)
             {
-                playerHands[p].gameObject.SetActive(p < game.PlayerCount);
-                playerHands[p].interactable = !ForcedHand && p != handOwner;
+                playerHands[p].gameObject.SetActive(p < game.PlayerCount && (!privateMode || p == handOwner));
+                playerHands[p].interactable = !privateMode && !ForcedHand && p != handOwner;
             }
             for (int slot = 0; slot < cardButtons.Length; slot++)
             {
@@ -208,14 +236,14 @@ namespace Daidatsugoku
 
         private void ToggleHand()
         {
-            if (ForcedHand) return;
+            if (ForcedHand || game.IsSelectingSkillTarget || game.IsSelectingPrisonerAbility || !game.IsPlayerTurn || game.Phase != TurnPhase.PlayerInput) return;
             handVisible = !handVisible;
             RefreshHand();
         }
 
         private void SelectHand(int player)
         {
-            if (ForcedHand || player < 0 || player >= game.PlayerCount) return;
+            if (game.UsesTypedPrisoners || ForcedHand || player < 0 || player >= game.PlayerCount) return;
             handOwner = player; handPage = 0; RefreshHand();
         }
 
@@ -226,7 +254,10 @@ namespace Daidatsugoku
             int index = handPage * CardsPerPage + slot;
             if (index < 0 || index >= game.Hand(handOwner).Count) return;
             if (game.OverflowPlayer == handOwner) game.DiscardOverflow(handOwner, index);
-            else if (game.CanUseCard(handOwner, index)) game.UseCard(handOwner, index);
+            else if (game.CanUseCard(handOwner, index))
+            {
+                if (game.UseCard(handOwner, index) && game.IsSelectingSkillTarget) handVisible = false;
+            }
         }
 
         private static void SetButtonText(Button button, string text) => button.GetComponentInChildren<Text>().text = text;
@@ -276,7 +307,11 @@ namespace Daidatsugoku
         }
         private void OnDestroy()
         {
-            if (game != null) game.Changed -= Refresh;
+            if (game != null)
+            {
+                game.Changed -= Refresh;
+                game.GuardCardRevealed -= OnGuardCardRevealed;
+            }
             if (font != null) Destroy(font);
         }
     }

@@ -18,6 +18,7 @@ namespace Daidatsugoku
             foreach (var piece in game.Prisoners)
                 if (piece.IsOnBoard && piece != incoming) occupied.Add(piece.Cell, piece);
 
+            var random = game.CollisionRandomIndex ?? (upper => Random.Range(0, upper));
             var pairs = new HashSet<(Prisoner, Prisoner)>();
             Prisoner returning = null, escaping = null, removed = null;
             var cursor = destination;
@@ -35,16 +36,19 @@ namespace Daidatsugoku
                     break;
                 }
 
-                if (Random.Range(0, 100) >= 70)
+                if (random(100) >= 70)
                 {
                     occupied[cursor] = mover;
                     mover = defender;
                 }
-                cursor.x += Random.Range(0, 100) < 90 ? -1 : 1;
+                cursor.x += random(100) < 90 ? -1 : 1;
                 if (cursor.x < game.Grid.GetRowStart(cursor.y)) returning = mover;
                 else if (cursor.x > game.Grid.GetRowEnd(cursor.y)) escaping = mover;
             }
 
+            // A defensive survivor cannot share the last clash cell with its occupant.
+            // Roll back the still-uncommitted positional chain in that exceptional case.
+            if (removed != null && removed.TryUsePerfectDefense()) return true;
             foreach (var item in occupied) item.Value.PlaceAfterCollision(item.Key);
             if (returning != null) returning.ReturnToReserve();
             if (removed != null) removed.Capture();

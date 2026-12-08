@@ -83,7 +83,7 @@ public static class DaidatsugokuPrototypeChecks
         if (game == null) throw new InvalidOperationException("The active scene has no GameManager.");
         originalSettings.Clear();
         foreach (FieldInfo field in typeof(GameManager).GetFields(BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance))
-            if (field.IsDefined(typeof(SerializeField), true)) originalSettings.Add(field, field.GetValue(game));
+            if (field.IsDefined(typeof(SerializeField), true) || field.Name == "typedPrisonersRequested") originalSettings.Add(field, field.GetValue(game));
         originalMonitoring = game.Guard.MonitoringSource; originalRandom = UnityEngine.Random.state;
         assertions = 0; LastReport = "Running";
         routines.Push(Checks()); EditorApplication.update += Tick;

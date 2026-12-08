@@ -13,10 +13,12 @@ using UnityEngine.UI;
 public sealed class TurnCheckCard : SkillCardDefinition
 {
     public bool ForceImmediate;
+    public bool AllowMonitoringInterruption;
     public int Target = -1;
     public Func<GameManager, int, TurnEvent, bool> Condition;
     public Action<GameManager, int, TurnEvent> Effect;
     public override bool Immediate => ForceImmediate;
+    public override bool CanInvalidateGuardMonitoring => AllowMonitoringInterruption;
     public override int TargetPlayer(GameManager game, int owner) => Target;
     public override bool CanPlay(GameManager game, int owner, TurnEvent trigger) => Condition != null && Condition(game, owner, trigger);
     public override void Resolve(GameManager game, int owner, TurnEvent trigger) => Effect?.Invoke(game, owner, trigger);
@@ -49,12 +51,15 @@ public sealed class TurnCheckPolicy : TurnFlowPolicy
 public sealed class TurnCheckMonitoring : GuardCardSource
 {
     public PatrolCard Card;
+    public bool Unavailable;
     public int Draws;
     public readonly List<PatrolCard> History = new();
     public override void ResetSession() { Draws = 0; History.Clear(); }
     public override bool TryDraw(int round, out PatrolCard card, out string reason)
     {
-        card = Card; reason = null; Draws++; History.Add(card); return true;
+        card = Card; reason = null;
+        if (Unavailable) { reason = "CHECK: monitoring source unavailable"; return false; }
+        Draws++; History.Add(card); return true;
     }
 }
 
@@ -96,7 +101,7 @@ public static class DaidatsugokuPrototypeChecks
                 if (current.Current is IEnumerator nested) { routines.Push(nested); continue; }
                 return;
             }
-            LastReport = $"PASS: {assertions} assertions; DEV-TURN-001 real-scene initialization, turns, cards, chains, monitoring, victory, board and HUD checks.";
+            LastReport = $"PASS: {assertions} assertions; DEV-TURN-001, SYS-GUARD-001 v1.2, SYS-VISION-001 v1.0, SYS-FIELD-001 v1.1 and temporary skill-card scene, deck, history, vision, field, integration and HUD checks.";
             Debug.Log(LastReport); Cleanup();
         }
         catch (Exception exception)
@@ -177,6 +182,7 @@ public static class DaidatsugokuPrototypeChecks
     {
         try
         {
+            assertions += PrototypeCardChecks.CheckDefaultDeck(game);
             FieldInfo delay = typeof(GameManager).GetField("guardRevealSeconds", BindingFlags.NonPublic | BindingFlags.Instance);
             Require(delay != null, "Guard reveal delay field missing"); delay.SetValue(game, 0f);
             TurnCheckCard inert = Card("EventOnly", (manager, owner, trigger) => false);
@@ -187,7 +193,16 @@ public static class DaidatsugokuPrototypeChecks
             yield return CheckPasses(inert, policy);
             CheckCards(inert, policy); CheckPolicyWait(inert, policy); CheckInterruptedAction(inert);
             CheckActivationCancellation(inert); CheckUnresolvedEffects(inert); CheckActionOverflow(inert);
-            yield return CheckMonitoring(inert);
+            // The original owner-by-owner CheckMonitoring remains below for historical
+            // comparison; current SYS-VISION uses interruptions before discovery.
+            assertions += GuardVisionCalculatorChecks.Run();
+            yield return GuardVisionIntegrationChecks.Run(game);
+            assertions += GuardVisionIntegrationChecks.LastAssertions;
+            assertions += GuardDeckChecks.Run();
+            assertions += GuardSystemChecks.Run(game);
+            assertions += FieldStageChecks.Run();
+            assertions += FieldIntegrationChecks.Run(game);
+            assertions += PrototypeCardChecks.Run(game);
             CheckVictory(inert); yield return null;
         }
         finally { Restore(); }
@@ -241,18 +256,16 @@ public static class DaidatsugokuPrototypeChecks
     private static void CheckBoard()
     {
         int cells = 0;
-        for (int row = 0; row < GridManager.RowCount; row++)
+        for (int row = 0; row < game.Grid.RowCount; row++)
         {
-            Require(game.Grid.GetRowLength(row) == row + 3, "Existing stepped row changed"); cells += game.Grid.GetRowLength(row);
-            Require(game.Grid.IsExitCell(new Vector2Int(row + 2, row)), "Existing exit changed");
+            game.Grid.Field.TryGetRow(row, out FieldRow span);
+            Require(game.Grid.GetRowLength(row) == span.EndX - span.StartX + 1, "Stage row span changed"); cells += game.Grid.GetRowLength(row);
+            Require(game.Grid.IsExitCell(new Vector2Int(span.EndX, row)) && game.Grid.IsStartCell(new Vector2Int(span.StartX, row)), "Per-row start/exit changed");
         }
-        Require(cells == 25, "Existing board cell count changed");
-        foreach (Vector2Int cell in new[] { new Vector2Int(0, 1), new Vector2Int(0, 2), new Vector2Int(2, 2), new Vector2Int(4, 3), new Vector2Int(2, 4) }) Require(game.Grid.HasFence(cell), "Existing initial fence changed");
-        FenceBoundary shared = game.Grid.BoundaryOf(new Vector2Int(0, 1), CellEdge.South);
-        Require(shared.Equals(game.Grid.BoundaryOf(new Vector2Int(0, 2), CellEdge.North)), "Shared boundary identity changed");
-        Require(!game.Grid.PlaceFence(shared), "Shared boundary accepted duplicate fence");
-        Require(game.Grid.IsProtected(new Vector2Int(1, 4)) && !game.Grid.IsProtected(Vector2Int.zero), "Existing shielding changed");
-        Require(!game.Grid.CanMove(Vector2Int.zero, new Vector2Int(0, 1)) && game.Grid.CanMove(Vector2Int.zero, new Vector2Int(1, 1)), "Existing offset adjacency changed");
+        Require(cells == game.Grid.Field.CellCount, "Stage cell count changed");
+        foreach (FieldCell cell in game.Grid.Field.InitialFences) Require(game.Grid.HasFence(new Vector2Int(cell.X, cell.Y)), "Stage initial fence missing");
+        foreach (FieldCell cell in game.Grid.Field.FenceForbiddenCells) Require(!game.Grid.PlaceFence(new Vector2Int(cell.X, cell.Y)), "Forbidden fence was accepted");
+        Require(game.Grid.CanMove(Vector2Int.zero, Vector2Int.right) && game.Grid.CanMove(Vector2Int.zero, Vector2Int.up), "Existing prototype movement directions changed");
     }
     private static IEnumerator CheckTurns(SkillCardDefinition inert, TurnCheckPolicy policy, TurnCheckMonitoring quiet)
     {
@@ -264,8 +277,10 @@ public static class DaidatsugokuPrototypeChecks
         game.SelectPlaceFence(); Require(game.Action == PlayerAction.PlaceFence, "Undefined mandatory deployment added");
         game.SelectPlacePrisoner(); game.OnCellClicked(new Vector2Int(-1, 0));
         Require(!game.ActionConsumed && !game.ActionDeclared, "Invalid action consumed/declaration accepted");
-        Piece(order[0]).Deploy(new Vector2Int(4, 3)); game.OnCellClicked(new Vector2Int(4, 3));
-        Require(game.OnBoardCount(order[0]) == 2 && game.Prisoners.Count(piece => piece.Owner == order[0] && piece.Cell == new Vector2Int(4, 3) && piece.IsOnBoard) == 2, "Arbitrary/cohabiting deployment lost");
+        Piece(order[0]).Deploy(Vector2Int.zero); game.OnCellClicked(Vector2Int.zero);
+        Require(!game.ActionConsumed, "Occupied start accepted a second prisoner");
+        game.OnCellClicked(new Vector2Int(game.Grid.GetRowStart(1), 1));
+        Require(game.OnBoardCount(order[0]) == 2 && game.Prisoners.Count(piece => piece.IsOnBoard && piece.Cell == Vector2Int.zero) == 1, "Start placement/occupancy failed");
         Require(game.ActionConsumed && game.Phase == TurnPhase.PlayerInput && game.CurrentPlayer == order[0], "Action automatically ended turn");
         int onBoard = game.OnBoardCount(order[0]); game.OnCellClicked(Vector2Int.zero);
         Require(game.OnBoardCount(order[0]) == onBoard, "Second action accepted");
@@ -274,7 +289,7 @@ public static class DaidatsugokuPrototypeChecks
         for (int index = 1; index < order.Length; index++)
         {
             Require(game.CurrentPlayer == order[index] && game.Hand(order[index]).Count == 1, "Fixed order/turn draw failed");
-            game.SelectPlacePrisoner(); game.OnCellClicked(new Vector2Int(index, 2));
+            game.SelectPlacePrisoner(); game.OnCellClicked(new Vector2Int(game.Grid.GetRowStart(index + 1), index + 1));
             Require(game.ActionConsumed && game.Phase == TurnPhase.PlayerInput, "Action consumption failed"); game.EndTurn();
             if (index < order.Length - 1) { Require(game.Phase == TurnPhase.Handoff, "Handoff missing"); game.ConfirmHandoff(); }
         }
@@ -295,7 +310,8 @@ public static class DaidatsugokuPrototypeChecks
         TurnCheckCard unlock = Card("EnableDeploy", (manager, owner, trigger) => trigger == null, (manager, owner, trigger) => { effects++; blocked.Deploy = true; });
         game.Configure(2, Deck(unlock), blocked, policy); game.InitializeGame(); game.StartFirstTurn(); game.UseCard(game.CurrentPlayer, 0);
         Require(effects == 1 && !game.ActionConsumed && game.Phase == TurnPhase.PlayerInput && !game.CanEndTurn, "Card did not restore action obligation");
-        blocked.Deploy = false; game.Configure(2, Deck(inert), blocked, policy); game.Guard.MonitoringSource = null; game.InitializeGame(); game.StartFirstTurn();
+        TurnCheckMonitoring unavailable = Fixture<TurnCheckMonitoring>("UnavailableMonitoring"); unavailable.Unavailable = true;
+        blocked.Deploy = false; game.Configure(2, Deck(inert), blocked, policy); game.Guard.MonitoringSource = unavailable; game.InitializeGame(); game.StartFirstTurn();
         yield return Until(() => game.Phase == TurnPhase.WaitingForSpecification, "Unplayable cards blocked automatic pass");
         Require(game.Round == 1 && game.Hand(0).Count == 1 && game.Hand(1).Count == 1 && game.Prisoners.All(piece => piece.IsInReserve), "Auto pass skipped draw/performed action");
         Require(!game.CanEndTurn && !Hud<Button>("endTurn").interactable, "Missing monitoring source did not lock flow");
@@ -452,6 +468,8 @@ public static class DaidatsugokuPrototypeChecks
         for (int turn = 0; turn < 2; turn++) { game.SelectPlacePrisoner(); game.OnCellClicked(Vector2Int.zero); game.EndTurn(); if (turn == 0) game.ConfirmHandoff(); }
         yield return Until(() => game.Phase == TurnPhase.WaitingForSpecification, "Multiple guard owners did not wait for response order");
         Require(watch.Draws == 1 && watch.History.Single() == PatrolCard.WatchAllCells && Piece(0).IsOnBoard && Piece(1).IsOnBoard, "Monitoring redrawn/captured before ordering");
+        typeof(GameManager).GetMethod("BeginGuardTurn", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(game, null);
+        Require(watch.Draws == 1 && game.Guard.PublicHistory.Count == 1, "Reentering a guard turn repeated draw/history publication");
         game.Grid.PlaceFence(Vector2Int.zero); policy.AllowGuardOrder = true; game.RetryPendingSpecification();
         yield return Until(() => game.Phase == TurnPhase.GuardResponse || game.Phase == TurnPhase.Response, "Explicit guard order did not open rescue window");
         Require(game.InputPlayer == 0 && rescues == 0 && Piece(0).IsOnBoard, "Rescue window offered at wrong time"); Play(0, rescue);
@@ -464,9 +482,9 @@ public static class DaidatsugokuPrototypeChecks
     {
         TurnCheckPolicy policy = Fixture<TurnCheckPolicy>("EscapeResponse"); Begin(2, inert, null, policy);
         int owner = game.CurrentPlayer, opponent = 1 - owner;
-        for (int index = 0; index < 2; index++) { Prisoner piece = Piece(owner, index); piece.Deploy(new Vector2Int(2, 0)); game.ConfirmEscape(piece); }
+        for (int index = 0; index < 2; index++) { Prisoner piece = Piece(owner, index); piece.Deploy(new Vector2Int(game.Grid.GetRowEnd(0), 0)); game.ConfirmEscape(piece); }
         Require(game.EscapedCount(owner) == 2 && game.Winner == -1, "Confirmed escape count before victory failed"); game.ConfirmEscape(Piece(owner)); Require(game.EscapedCount(owner) == 2, "Duplicate escape counted twice");
-        Prisoner last = Piece(owner, 2); last.Deploy(new Vector2Int(2, 0));
+        Prisoner last = Piece(owner, 2); last.Deploy(new Vector2Int(game.Grid.GetRowEnd(0), 0));
         TurnCheckCard response = Card("BeforeEscape", (manager, actor, trigger) => Root(trigger)?.Kind == TurnEventKind.NormalAction); response.Target = owner; Give(opponent, response);
         policy.PlanChains = true; policy.A = owner; policy.B = opponent; policy.First = opponent;
         game.SelectMove(); game.OnPrisonerClicked(last); game.MoveRightOrEscape();

@@ -41,9 +41,9 @@ namespace Daidatsugoku
 
         private void Create(GridManager grid)
         {
-            var middle = grid.transform.position + Vector3.forward * (GridManager.RowCount - 1) * GridManager.Spacing * .5f;
-            var boardWidth = (GridManager.Width + .6f) * GridManager.Spacing;
-            var boardDepth = (GridManager.RowCount + .5f) * GridManager.Spacing;
+            var middle = grid.transform.position + Vector3.forward * (grid.RowCount - 1) * GridManager.Spacing * .5f;
+            var boardWidth = (grid.Width + .6f) * GridManager.Spacing;
+            var boardDepth = (grid.RowCount + .5f) * GridManager.Spacing;
             var shader = grid.GetMaterial(Color.white).shader;
             var woodDark = Paint(new Color(.40f,.24f,.14f), shader);
             var woodSurface = Paint(new Color(.63f,.43f,.27f), shader);

@@ -33,9 +33,13 @@ public static class DesignAViewChecks
         if (!EditorApplication.isPlaying) return;
         var game = UnityEngine.Object.FindFirstObjectByType<GameManager>();
         var cam = Camera.main;
-        if (game == null || cam == null || game.Grid == null || game.Phase == TurnPhase.Setup) return;
+        if (game == null || cam == null || game.Grid == null) return;
         try
         {
+            if (stage < 0 && (!game.SelectStage("01") || !game.StartSelectedStage()))
+                throw new InvalidOperationException("Stage 01 failed to start: " + game.StageSelectionMessage);
+            if (stage < 0 && game.Phase != TurnPhase.PlayerInput)
+                throw new InvalidOperationException("Normal scene did not reach player input: " + game.Message);
             if (stage == Sizes.Length)
             {
                 var result = DaidatsugokuPrototypeChecks.LastReport;
@@ -57,10 +61,9 @@ public static class DesignAViewChecks
                     "Decoration blocks input");
                 Physics.SyncTransforms();
                 int count = 0;
-                for (int row = 0; row < GridManager.RowCount; row++)
-                for (int x = 0; x < grid.GetRowLength(row); x++)
+                foreach (FieldCell fieldCell in grid.Field.Cells)
                 {
-                    var cell = new Vector2Int(x, row);
+                    var cell = new Vector2Int(fieldCell.X, fieldCell.Y);
                     var point = cam.WorldToViewportPoint(grid.WorldPosition(cell) + Vector3.up * .075f);
                     Require(point.z > 0f && point.x > .02f && point.x < .98f && point.y > .02f && point.y < .98f, $"Cell {cell} is offscreen at {size}");
                     Require(Physics.Raycast(cam.ViewportPointToRay(point), out RaycastHit hit, 100f)

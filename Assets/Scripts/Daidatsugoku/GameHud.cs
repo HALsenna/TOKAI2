@@ -15,6 +15,9 @@ namespace Daidatsugoku
         private static readonly Color Accent = new(.20f, .43f, .43f);
         private GameManager game;
         private Font font;
+        private GuardHistoryOverlay historyOverlay;
+        private StageSelectionPanel stageSelection;
+        public bool IsHistoryOpen => historyOverlay != null && historyOverlay.IsOpen;
         private const int CardsPerPage = 5;
         private Text turn, score, message, mode, handoffText, resultText, handTitle, handHint, pageText, waitingText;
         private GameObject actions, handoff, result, handPanel, waiting;
@@ -70,8 +73,11 @@ namespace Daidatsugoku
             result = Panel("ResultPanel", canvasObject.transform, new Color(.03f, .05f, .09f, .96f)).gameObject;
             RectTransform resultCard = CenterCard(result.transform);
             resultText = Label("", resultCard, 30, 35, 540, 140, 28);
-            Button("Restart／もう一度", resultCard, 100, 210, 400, game.RestartGame);
+            Button("ステージ選択へ", resultCard, 100, 210, 400, game.ShowStageSelection);
             handoff.SetActive(false); result.SetActive(false); waiting.SetActive(false); handPanel.SetActive(false);
+
+            var stageObject = new GameObject("StageSelectionPanel", typeof(RectTransform), typeof(StageSelectionPanel));
+            stageSelection = stageObject.GetComponent<StageSelectionPanel>(); stageSelection.Initialize(game, canvasObject.transform, font);
 
             if (EventSystem.current == null)
             {
@@ -79,6 +85,9 @@ namespace Daidatsugoku
                 events.transform.SetParent(transform, false);
                 events.GetComponent<InputSystemUIInputModule>().AssignDefaultActions();
             }
+            GameObject historyObject = new("GuardHistoryRoot", typeof(RectTransform), typeof(GuardHistoryOverlay));
+            historyOverlay = historyObject.GetComponent<GuardHistoryOverlay>();
+            historyOverlay.Initialize(canvasObject.transform, game.Guard, font);
             game.Changed += Refresh;
             Refresh();
         }
@@ -141,6 +150,8 @@ namespace Daidatsugoku
             handoffText.text = $"次のプレイヤー P{game.PendingPlayer + 1} へ\n交代してください。\n準備ができたら開始ボタンを押します。";
             result.SetActive(game.State == GameState.Result);
             resultText.text = game.ResultMessage;
+            historyOverlay.Refresh();
+            stageSelection.Refresh();
         }
 
         private bool ForcedHand => game.OverflowPlayer >= 0 || game.Phase == TurnPhase.Response || game.Phase == TurnPhase.GuardResponse;

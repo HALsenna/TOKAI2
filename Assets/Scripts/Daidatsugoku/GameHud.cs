@@ -22,7 +22,7 @@ namespace Daidatsugoku
         private Text turn, score, message, mode, handoffText, resultText, handTitle, handHint, pageText, waitingText;
         private GameObject actions, handoff, result, handPanel, waiting;
         private Button deploy, move, place, remove, forward, endTurn, showHand, closeHand, previousPage, nextPage, responsePass;
-        private Button retrySpecification;
+        private Button retrySpecification, cancelSkill, skillEscape;
         private readonly Button[] playerHands = new Button[4];
         private readonly Button[] cardButtons = new Button[CardsPerPage];
         private int handOwner, handPage, lastInputPlayer = -1;
@@ -57,6 +57,8 @@ namespace Daidatsugoku
             endTurn = Button("ターン終了", sidebar, 20, 553, 320, game.EndTurn, 42);
             showHand = Button("手札", sidebar, 20, 601, 320, ToggleHand, 42);
             message = Label("", sidebar, 20, 655, 320, 118, 18);
+            cancelSkill = Button("カード選択を取消", sidebar, 20, 553, 320, game.CancelSkillSelection, 42);
+            skillEscape = Button("カードで脱獄", sidebar, 20, 502, 320, game.ConfirmSkillEscape, 42);
 
             BuildHandPanel(canvasObject.transform);
             waiting = Panel("SpecificationWaitingPanel", canvasObject.transform, new Color(.03f, .05f, .09f, .96f)).gameObject;
@@ -131,16 +133,18 @@ namespace Daidatsugoku
             message.text = game.Message;
             string actionState = game.ActionConsumed ? "消費済み" : game.ActionDeclared ? "宣言中" : "未消費";
             mode.text = $"通常行動：{actionState}\n選択：" + (game.Action switch { PlayerAction.PlacePrisoner => "囚人配置", PlayerAction.Move => "囚人移動", PlayerAction.PlaceFence => "柵設置", _ => "柵破壊" });
-            actions.SetActive(game.IsPlayerTurn);
+            actions.SetActive(game.IsPlayerTurn && !game.IsSelectingSkillTarget);
+            cancelSkill.gameObject.SetActive(game.IsSelectingSkillTarget);
+            skillEscape.gameObject.SetActive(game.CanConfirmSkillEscape);
             deploy.interactable = game.CanOperate && game.CanPerform(PlayerAction.PlacePrisoner);
             move.interactable = game.CanOperate && game.CanPerform(PlayerAction.Move);
             place.interactable = game.CanOperate && game.CanPerform(PlayerAction.PlaceFence);
             remove.interactable = game.CanOperate && game.CanPerform(PlayerAction.RemoveFence);
             forward.interactable = move.interactable && game.Action == PlayerAction.Move;
-            endTurn.gameObject.SetActive(game.IsPlayerTurn);
+            endTurn.gameObject.SetActive(game.IsPlayerTurn && !game.IsSelectingSkillTarget);
             endTurn.interactable = game.CanEndTurn;
             SetButtonText(endTurn, game.ActionConsumed || !game.CanEndTurn ? "ターン終了" : "パス");
-            showHand.interactable = game.State != GameState.Setup && game.State != GameState.Result;
+            showHand.interactable = !game.IsSelectingSkillTarget && game.State != GameState.Setup && game.State != GameState.Result;
             SetButtonText(showHand, game.InputPlayer >= 0 ? $"P{game.InputPlayer + 1} の手札を開く" : "手札を開く");
             RefreshHand();
             waiting.SetActive(game.Phase == TurnPhase.WaitingForSpecification);
@@ -169,7 +173,7 @@ namespace Daidatsugoku
             else if ((game.IsChainOpen || game.IsGuardResponse) && game.Responder >= 0) handOwner = game.Responder;
             handOwner = Mathf.Clamp(handOwner, 0, Mathf.Max(0, game.PlayerCount - 1));
             bool canShow = game.State != GameState.Setup && game.State != GameState.Handoff && game.State != GameState.Result;
-            handPanel.SetActive(canShow && (handVisible || ForcedHand));
+            handPanel.SetActive(canShow && !game.IsSelectingSkillTarget && (handVisible || ForcedHand));
             closeHand.interactable = !ForcedHand;
             var cards = game.Hand(handOwner);
             int pages = Mathf.Max(1, Mathf.CeilToInt(cards.Count / (float)CardsPerPage));

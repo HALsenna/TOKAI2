@@ -321,6 +321,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Daidatsugoku.GridManager
   boardShader: {fileID: 4800000, guid: 933532a4fcc9baf4fa0491de14d08ed7, type: 3}
+  boardCamera: {fileID: 1630911839}
 --- !u!4 &1440450522
 Transform:
   m_ObjectHideFlags: 0

@@ -6,6 +6,7 @@ namespace Daidatsugoku
     public sealed class GridManager : MonoBehaviour
     {
         [SerializeField] private Shader boardShader;
+        [SerializeField] private Camera boardCamera;
         public const int Width = 7, RowCount = 5;
         private static readonly int[] RowLengths = { 3, 4, 5, 6, 7 };
         private static readonly int[] RowOffsets = { 2, 1, 1, 0, 0 };
@@ -13,12 +14,13 @@ namespace Daidatsugoku
         {
             new(0, 1), new(0, 2), new(2, 2), new(4, 3), new(2, 4)
         };
-        private const float Spacing = 1.6f;
+        internal const float Spacing = 1.6f;
         private readonly Dictionary<FenceBoundary, GameObject> fences = new();
         private readonly Dictionary<Color, Material> materials = new();
         private Transform generated;
         private GameManager game;
         private Font boardFont;
+        private Vector2Int fittedOutput;
 
         public int GetRowLength(int row) => row >= 0 && row < RowCount ? RowLengths[row] : 0;
         public bool IsInside(Vector2Int c) => c.x >= 0 && c.x < GetRowLength(c.y);
@@ -91,11 +93,12 @@ namespace Daidatsugoku
             fences.Clear();
             generated = new GameObject("GeneratedBoard").transform;
             generated.SetParent(transform, false);
+            DesignATable.Build(this, generated);
             for (int row = 0; row < RowCount; row++)
             for (int x = 0; x < GetRowLength(row); x++)
             {
                 Vector2Int cell = new(x, row);
-                Color color = (GlobalColumn(cell) + row) % 2 == 0 ? new Color(.24f, .30f, .29f) : new Color(.33f, .39f, .36f);
+                Color color = (GlobalColumn(cell) + row) % 2 == 0 ? new Color(.64f, .60f, .49f) : new Color(.77f, .72f, .59f);
                 GameObject tile = Primitive(PrimitiveType.Cube, CellName(cell), WorldPosition(cell), new Vector3(1.45f, .15f, 1.45f), color);
                 tile.AddComponent<GridCell>().Initialize(game, cell);
                 Label(CellName(cell), WorldPosition(cell) + new Vector3(-.5f, .09f, -.5f));
@@ -112,6 +115,7 @@ namespace Daidatsugoku
             guardPost.GetComponent<Collider>().enabled = false;
             Label("監視官", guardPosition + Vector3.up * .09f);
             foreach (Vector2Int cell in StartingFences) PlaceFence(cell);
+            FitCamera();
         }
 
         public Prisoner CreatePrisoner(int owner, Vector2Int cell, Color color)
@@ -160,6 +164,84 @@ namespace Daidatsugoku
             }
         }
 
+        private void FitCamera()
+        {
+            if (boardCamera == null) return;
+            const float pitch = 66f;
+            const float verticalFov = 36f;
+            boardCamera.clearFlags = CameraClearFlags.SolidColor;
+            boardCamera.backgroundColor = new Color(.17f, .12f, .095f);
+            boardCamera.orthographic = false;
+            boardCamera.usePhysicalProperties = false;
+            boardCamera.fieldOfView = verticalFov;
+            Vector2Int output = CameraOutputSize();
+            float aspect = output.x * boardCamera.rect.width / (output.y * Mathf.Max(.01f, boardCamera.rect.height));
+            boardCamera.aspect = aspect;
+            Quaternion seat = Quaternion.Euler(pitch, 0f, 0f);
+            Vector3 forward = seat * Vector3.forward, up = seat * Vector3.up;
+            Vector3 center = transform.position + Vector3.forward * (RowCount - 1) * Spacing * .5f;
+            Vector3 aim = center + Vector3.back * .50f;
+            float verticalTangent = Mathf.Tan(verticalFov * .5f * Mathf.Deg2Rad);
+            float distance = 0f;
+
+            // Pull back only as far as this seat view needs. In camera space every point
+            // must satisfy |x| <= z*tanHalfH and |y| <= z*tanHalfV, minus HUD-safe margins.
+            void Include(Vector3 point, float horizontalMargin, float lowerMargin, float upperMargin)
+            {
+                Vector3 relative = point - aim;
+                float depth = Vector3.Dot(relative, forward);
+                float height = Vector3.Dot(relative, up);
+                float safeX = 1f - 2f * horizontalMargin;
+                float safeY = 1f - 2f * (height < 0f ? lowerMargin : upperMargin);
+                distance = Mathf.Max(distance, Mathf.Abs(relative.x) / (aspect * verticalTangent * safeX) - depth,
+                    Mathf.Abs(height) / (verticalTangent * safeY) - depth,
+                    boardCamera.nearClipPlane + .25f - depth);
+            }
+
+            void IncludeSquare(Vector3 point)
+            {
+                for (int x = -1; x <= 1; x += 2)
+                for (int z = -1; z <= 1; z += 2)
+                {
+                    Vector3 corner = point + new Vector3(.81f * x, 0f, .81f * z);
+                    Include(corner, .08f, .14f, .15f);
+                    Include(corner + Vector3.up * .54f, .08f, .14f, .15f);
+                }
+            }
+
+            for (int row = 0; row < RowCount; row++)
+            for (int x = 0; x < GetRowLength(row); x++)
+                IncludeSquare(WorldPosition(new Vector2Int(x, row)));
+            IncludeSquare(WorldPosition(new Vector2Int(1, 0)) + Vector3.forward * Spacing);
+
+            // Preserve the existing sidebar and keep the physical board in view when space permits.
+            if (aspect >= 1f)
+            {
+                float halfWidth = (Width + .6f) * Spacing * .5f;
+                float halfDepth = (RowCount + .5f) * Spacing * .5f;
+                for (int x = -1; x <= 1; x += 2)
+                for (int z = -1; z <= 1; z += 2)
+                    Include(center + new Vector3(halfWidth * x, -.073f, halfDepth * z), .035f, .055f, .075f);
+            }
+
+            boardCamera.transform.SetPositionAndRotation(aim - forward * distance, seat);
+            fittedOutput = output;
+        }
+
+        private Vector2Int CameraOutputSize()
+        {
+            RenderTexture target = boardCamera.targetTexture;
+            return target != null ? new Vector2Int(Mathf.Max(1, target.width), Mathf.Max(1, target.height))
+                : new Vector2Int(Mathf.Max(1, Screen.width), Mathf.Max(1, Screen.height));
+        }
+
+        private void LateUpdate()
+        {
+            if (generated == null || boardCamera == null) return;
+            Vector2Int output = CameraOutputSize();
+            if (output != fittedOutput) FitCamera();
+        }
+
         private GameObject Primitive(PrimitiveType type, string title, Vector3 position, Vector3 scale, Color color)
         {
             GameObject obj = GameObject.CreatePrimitive(type);
@@ -178,7 +260,7 @@ namespace Daidatsugoku
             if (boardFont == null) boardFont = Font.CreateDynamicFontFromOSFont(new[] { "Yu Gothic", "Meiryo", "Arial" }, 40);
             label.font = boardFont;
             label.GetComponent<MeshRenderer>().sharedMaterial = boardFont.material;
-            label.text = text; label.characterSize = .1f; label.fontSize = 40; label.color = new Color(.79f, .83f, .80f);
+            label.text = text; label.characterSize = .1f; label.fontSize = 40; label.color = new Color(.23f, .18f, .14f);
             label.anchor = TextAnchor.MiddleCenter;
         }
 

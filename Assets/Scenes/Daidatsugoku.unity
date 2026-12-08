@@ -283,38 +283,38 @@ MonoBehaviour:
   playerCount: 3
   guardRevealSeconds: 1.2
   skillCards:
-  - {fileID: 11400000, guid: 91d381e99af769c448336578c05120d4, type: 2}
-  - {fileID: 11400000, guid: 91d381e99af769c448336578c05120d4, type: 2}
-  - {fileID: 11400000, guid: 91d381e99af769c448336578c05120d4, type: 2}
-  - {fileID: 11400000, guid: 91d381e99af769c448336578c05120d4, type: 2}
-  - {fileID: 11400000, guid: 91d381e99af769c448336578c05120d4, type: 2}
-  - {fileID: 11400000, guid: 91d381e99af769c448336578c05120d4, type: 2}
-  - {fileID: 11400000, guid: 91d381e99af769c448336578c05120d4, type: 2}
-  - {fileID: 11400000, guid: 91d381e99af769c448336578c05120d4, type: 2}
-  - {fileID: 11400000, guid: 91d381e99af769c448336578c05120d4, type: 2}
-  - {fileID: 11400000, guid: 91d381e99af769c448336578c05120d4, type: 2}
-  - {fileID: 11400000, guid: 91d381e99af769c448336578c05120d4, type: 2}
-  - {fileID: 11400000, guid: 91d381e99af769c448336578c05120d4, type: 2}
-  - {fileID: 11400000, guid: 91d381e99af769c448336578c05120d4, type: 2}
-  - {fileID: 11400000, guid: 91d381e99af769c448336578c05120d4, type: 2}
-  - {fileID: 11400000, guid: 91d381e99af769c448336578c05120d4, type: 2}
-  - {fileID: 11400000, guid: 91d381e99af769c448336578c05120d4, type: 2}
-  - {fileID: 11400000, guid: 91d381e99af769c448336578c05120d4, type: 2}
-  - {fileID: 11400000, guid: 91d381e99af769c448336578c05120d4, type: 2}
-  - {fileID: 11400000, guid: 91d381e99af769c448336578c05120d4, type: 2}
-  - {fileID: 11400000, guid: 91d381e99af769c448336578c05120d4, type: 2}
-  - {fileID: 11400000, guid: 91d381e99af769c448336578c05120d4, type: 2}
-  - {fileID: 11400000, guid: 91d381e99af769c448336578c05120d4, type: 2}
-  - {fileID: 11400000, guid: 91d381e99af769c448336578c05120d4, type: 2}
-  - {fileID: 11400000, guid: 91d381e99af769c448336578c05120d4, type: 2}
-  - {fileID: 11400000, guid: 91d381e99af769c448336578c05120d4, type: 2}
-  - {fileID: 11400000, guid: ad72bb1b7e6e24641b15fd111000ee57, type: 2}
-  - {fileID: 11400000, guid: ad72bb1b7e6e24641b15fd111000ee57, type: 2}
-  - {fileID: 11400000, guid: ad72bb1b7e6e24641b15fd111000ee57, type: 2}
-  - {fileID: 11400000, guid: ad72bb1b7e6e24641b15fd111000ee57, type: 2}
-  - {fileID: 11400000, guid: ad72bb1b7e6e24641b15fd111000ee57, type: 2}
+  - {fileID: 11400000, guid: a2d54476db6a4ec9837d4931149dcdd0, type: 2}
+  - {fileID: 11400000, guid: a2d54476db6a4ec9837d4931149dcdd0, type: 2}
+  - {fileID: 11400000, guid: a2d54476db6a4ec9837d4931149dcdd0, type: 2}
+  - {fileID: 11400000, guid: a2d54476db6a4ec9837d4931149dcdd0, type: 2}
+  - {fileID: 11400000, guid: a2d54476db6a4ec9837d4931149dcdd0, type: 2}
+  - {fileID: 11400000, guid: a2d54476db6a4ec9837d4931149dcdd0, type: 2}
+  - {fileID: 11400000, guid: a2d54476db6a4ec9837d4931149dcdd0, type: 2}
+  - {fileID: 11400000, guid: a2d54476db6a4ec9837d4931149dcdd0, type: 2}
+  - {fileID: 11400000, guid: a2d54476db6a4ec9837d4931149dcdd0, type: 2}
+  - {fileID: 11400000, guid: a2d54476db6a4ec9837d4931149dcdd0, type: 2}
+  - {fileID: 11400000, guid: a2d54476db6a4ec9837d4931149dcdd0, type: 2}
+  - {fileID: 11400000, guid: a2d54476db6a4ec9837d4931149dcdd0, type: 2}
+  - {fileID: 11400000, guid: a2d54476db6a4ec9837d4931149dcdd0, type: 2}
+  - {fileID: 11400000, guid: a2d54476db6a4ec9837d4931149dcdd0, type: 2}
+  - {fileID: 11400000, guid: a2d54476db6a4ec9837d4931149dcdd0, type: 2}
+  - {fileID: 11400000, guid: a2d54476db6a4ec9837d4931149dcdd0, type: 2}
+  - {fileID: 11400000, guid: a2d54476db6a4ec9837d4931149dcdd0, type: 2}
+  - {fileID: 11400000, guid: a2d54476db6a4ec9837d4931149dcdd0, type: 2}
+  - {fileID: 11400000, guid: a2d54476db6a4ec9837d4931149dcdd0, type: 2}
+  - {fileID: 11400000, guid: a2d54476db6a4ec9837d4931149dcdd0, type: 2}
+  - {fileID: 11400000, guid: a2d54476db6a4ec9837d4931149dcdd0, type: 2}
+  - {fileID: 11400000, guid: a2d54476db6a4ec9837d4931149dcdd0, type: 2}
+  - {fileID: 11400000, guid: a2d54476db6a4ec9837d4931149dcdd0, type: 2}
+  - {fileID: 11400000, guid: a2d54476db6a4ec9837d4931149dcdd0, type: 2}
+  - {fileID: 11400000, guid: 49638deedf04471fac1b9c69efc2f23c, type: 2}
+  - {fileID: 11400000, guid: 49638deedf04471fac1b9c69efc2f23c, type: 2}
+  - {fileID: 11400000, guid: 49638deedf04471fac1b9c69efc2f23c, type: 2}
+  - {fileID: 11400000, guid: 49638deedf04471fac1b9c69efc2f23c, type: 2}
+  - {fileID: 11400000, guid: 49638deedf04471fac1b9c69efc2f23c, type: 2}
+  - {fileID: 11400000, guid: 49638deedf04471fac1b9c69efc2f23c, type: 2}
   actionRules: {fileID: 0}
-  flowPolicy: {fileID: 11400000, guid: d3fa84381802fa04d86c2a6e5312199e, type: 2}
+  flowPolicy: {fileID: 11400000, guid: dc2b0bc71b4a43e9b187aec387d615ba, type: 2}
 --- !u!114 &1440450519
 MonoBehaviour:
   m_ObjectHideFlags: 0

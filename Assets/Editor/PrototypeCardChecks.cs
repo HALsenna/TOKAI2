@@ -13,9 +13,9 @@ public static class PrototypeCardChecks
         var field = typeof(GameManager).GetField("skillCards", BindingFlags.Instance | BindingFlags.NonPublic);
         var deck = (IEnumerable<SkillCardDefinition>)field.GetValue(game);
         var cards = deck.ToList();
-        if (cards.Count != 30 || cards.Count(card => card is PrototypeDrawOneCard) != 25 ||
-            cards.Count(card => card is PrototypeFlipGuardCard) != 5 || !(game.FlowPolicy is PrototypeSkillFlowPolicy))
-            throw new InvalidOperationException("The default scene must use the authorized temporary 25/5 deck and its limited flow policy.");
+        if (cards.Count != 30 || cards.Count(card => card is SkillMoveOneCard) != 24 ||
+            cards.Count(card => card is SkillGuardRescueCard) != 6 || !(game.FlowPolicy is Stage01SkillFlowPolicy))
+            throw new InvalidOperationException("The default scene must use the approved 24/6 starter deck and its flow policy.");
         return 1;
     }
 

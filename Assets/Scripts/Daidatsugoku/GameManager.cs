@@ -9,7 +9,7 @@ namespace Daidatsugoku
     public enum PlayerAction { Move, PlaceFence, RemoveFence, PlacePrisoner }
 
     [RequireComponent(typeof(GridManager), typeof(GuardSystem), typeof(GameHud))]
-    public sealed class GameManager : MonoBehaviour
+    public sealed partial class GameManager : MonoBehaviour
     {
         [SerializeField, Range(2, 4)] private int playerCount = 3;
         [SerializeField, Min(0)] private float guardRevealSeconds = 1.2f;
@@ -52,8 +52,8 @@ namespace Daidatsugoku
         public TurnEvent Context => operation?.Trigger ?? guardEvent;
         public bool CanRetrySpecification => Phase == TurnPhase.WaitingForSpecification && blockedRetry != null;
         public bool IsPlayerTurn => State == GameState.Player1Turn || State == GameState.Player2Turn || State == GameState.Player3Turn || State == GameState.Player4Turn;
-        public bool CanOperate => IsPlayerTurn && Phase == TurnPhase.PlayerInput && !ActionConsumed && !ActionDeclared && operation == null;
-        public bool CanEndTurn => IsPlayerTurn && Phase == TurnPhase.PlayerInput && operation == null && OverflowPlayer < 0 && (ActionConsumed || !HasNormalAction());
+        public bool CanOperate => !IsSelectingSkillTarget && IsPlayerTurn && Phase == TurnPhase.PlayerInput && !ActionConsumed && !ActionDeclared && operation == null;
+        public bool CanEndTurn => !IsSelectingSkillTarget && IsPlayerTurn && Phase == TurnPhase.PlayerInput && operation == null && OverflowPlayer < 0 && (ActionConsumed || !HasNormalAction());
         public event System.Action Changed;
         public event System.Action<int> WinnerConfirmed;
 
@@ -111,7 +111,7 @@ namespace Daidatsugoku
         public void ShowStageSelection()
         {
             if (HistoryInputBlocked) return;
-            StopAllCoroutines(); ClearSelection(); State = GameState.Setup; Phase = TurnPhase.Setup;
+            StopAllCoroutines(); ClearSkillSelection(); State = GameState.Setup; Phase = TurnPhase.Setup;
             IsSelectingStage = true;
             StageSelectionMessage = stageCatalogErrors.Count > 0 ? string.Join(" / ", stageCatalogErrors)
                 : stages.Count == 0 ? "ステージデータがありません。" : "ステージを選択してください。";
@@ -142,6 +142,11 @@ namespace Daidatsugoku
         {
             if (stageCatalogErrors.Count > 0) { reason = string.Join(" / ", stageCatalogErrors); return false; }
             if (stage != null && stage.StageId != null && stageSourceIssues.TryGetValue(stage.StageId, out reason)) return false;
+            if (StarterSkillRules && !Stage01SkillFlowPolicy.HasExpectedDeck(skillCards))
+            {
+                reason = "初回カード設定エラー：1マス移動24枚・監視無効6枚を設定してください。";
+                return false;
+            }
             return FieldStageValidator.TryValidateForPlay(stage, out reason);
         }
         public void Configure(int count, IEnumerable<SkillCardDefinition> deck, NormalActionRules actionRules = null, TurnFlowPolicy flowPolicy = null)
@@ -167,6 +172,7 @@ namespace Daidatsugoku
                 WaitForSpecification(stageReason, RestartGame); return;
             }
             Grid.SetStage(SelectedStage); IsSelectingStage = false;
+            starterGuardSnapshot = null; rescuedByCard.Clear(); ClearSkillSelection();
             StopAllCoroutines(); ClearSelection();
             State = GameState.Setup; Phase = TurnPhase.Setup; Round = 1; Winner = -1;
             Message = ResultMessage = ""; ActionConsumed = ActionDeclared = resolving = beginningTurn = autoPassScheduled = guardTurnStarted = guardMonitoringResolved = false;
@@ -205,13 +211,14 @@ namespace Daidatsugoku
             bool drawn;
             try { drawn = DrawSkillCard(CurrentPlayer); }
             finally { beginningTurn = false; }
-            if (drawn && operation == null && Phase != TurnPhase.WaitingForSpecification) FinishEffects(UpdatePlayerInput);
+            if ((drawn || StarterSkillRules) && operation == null && Phase != TurnPhase.WaitingForSpecification) FinishEffects(UpdatePlayerInput);
         }
         public bool DrawSkillCard(int owner)
         {
             if (State == GameState.Result || owner < 0 || owner >= PlayerCount) return false;
             if (!Cards.TryDraw(out var card))
             {
+                if (StarterSkillRules) return false; // No cards here: continue with what was drawn.
                 const string reason = "スキル山札と使用済みカードが空です。SYS-TURN-001 8.4の処理は未確定です。";
                 if (resolving || operation != null) unresolvedDraw = reason;
                 WaitForSpecification(reason, beginningTurn ? DrawAtTurnStart : null); return false;
@@ -266,7 +273,9 @@ namespace Daidatsugoku
         }
         public void OnPrisonerClicked(Prisoner prisoner)
         {
-            if (HistoryInputBlocked || !CanOperate || prisoner == null || !prisoners.Contains(prisoner) || !prisoner.IsOnBoard) return;
+            if (HistoryInputBlocked) return;
+            if (IsSelectingSkillTarget) { SelectSkillPrisoner(prisoner); return; }
+            if (!CanOperate || prisoner == null || !prisoners.Contains(prisoner) || !prisoner.IsOnBoard) return;
             if (Action != PlayerAction.Move) { OnCellClicked(prisoner.Cell); return; }
             if (selected != null && CanMove(selected, prisoner.Cell)) { MoveSelected(prisoner.Cell); return; }
             if (prisoner.Owner != CurrentPlayer) return;
@@ -275,7 +284,9 @@ namespace Daidatsugoku
         public void OnCellClicked(Vector2Int cell) { if (Grid.IsInside(cell)) OnCellClicked(cell, Grid.BoundaryOf(cell, CellEdge.North)); }
         public void OnCellClicked(Vector2Int cell, FenceBoundary boundary)
         {
-            if (HistoryInputBlocked || !CanOperate || !Grid.IsInside(cell)) return;
+            if (HistoryInputBlocked) return;
+            if (IsSelectingSkillTarget) { SelectSkillCell(cell); return; }
+            if (!CanOperate || !Grid.IsInside(cell)) return;
             if (Action == PlayerAction.PlacePrisoner && CanDeploy(cell))
             {
                 var piece = prisoners.Find(p => p.Owner == CurrentPlayer && p.IsInReserve); if (piece == null) return;
@@ -295,7 +306,7 @@ namespace Daidatsugoku
             if (!CanMove(selected, destination)) return;
             Prisoner piece = selected;
             Prisoner stationary = Grid.OccupantAt(destination, piece);
-            if (stationary != null && CollisionResolver == null)
+            if (stationary != null && ActiveCollisionResolver == null)
             {
                 WaitForSpecification("移動先に囚人がいます。SYS-PRISONER-001の喧嘩処理を接続してください。", () => MoveSelected(destination));
                 return;
@@ -305,7 +316,7 @@ namespace Daidatsugoku
                 if (!CanMove(piece, destination)) return;
                 Prisoner occupant = Grid.OccupantAt(destination, piece);
                 if (occupant == null) piece.MoveTo(destination);
-                else if (CollisionResolver == null || !CollisionResolver.TryResolve(this, piece, occupant, destination, out _))
+                else if (ActiveCollisionResolver == null || !ActiveCollisionResolver.TryResolve(this, piece, occupant, destination, out _))
                     WaitForSpecification("喧嘩処理を解決できませんでした。囚人システムの接続を確認して対局を再開始してください。", null);
             });
         }
@@ -324,7 +335,7 @@ namespace Daidatsugoku
 
         public bool CanUseCard(int owner, int index)
         {
-            if (owner < 0 || owner >= PlayerCount || index < 0 || index >= hands[owner].Count || OverflowPlayer >= 0 || resolving || State == GameState.Result) return false;
+            if (IsSelectingSkillTarget || owner < 0 || owner >= PlayerCount || index < 0 || index >= hands[owner].Count || OverflowPlayer >= 0 || resolving || State == GameState.Result) return false;
             var card = hands[owner][index]; if (card.Immediate) return false;
             if (IsMonitoringContext(responseTrigger) && !card.CanInvalidateGuardMonitoring) return false;
             if (IsChainOpen)
@@ -344,6 +355,8 @@ namespace Daidatsugoku
         {
             if (HistoryInputBlocked || !CanUseCard(owner, index)) return false;
             var card = hands[owner][index];
+            if (card is SkillMoveOneCard || card is SkillGuardRescueCard)
+                return BeginSkillSelection(owner, index, card);
             if (IsChainOpen)
             {
                 var activation = new TurnEvent(TurnEventKind.SkillActivation, owner, card.TargetPlayer(this, owner), card: card, parent: responseTrigger);
@@ -398,7 +411,7 @@ namespace Daidatsugoku
         }
         public void PassResponse()
         {
-            if (HistoryInputBlocked) return;
+            if (HistoryInputBlocked || IsSelectingSkillTarget) return;
             if (IsChainOpen)
             {
                 if (!responses.TryPass(Responder)) return;
@@ -525,6 +538,10 @@ namespace Daidatsugoku
             catch (InvalidOperationException exception) { WaitForSpecification(exception.Message, FinalizeGuardMonitoring); return; }
             guardMonitoringResolved = true;
             Say(monitoring.Cancelled ? "監視は無効になりました。" : $"監視結果確定：{Guard.GetCardName(monitoring.MonitoringResult.Value)}");
+            if (StarterSkillRules && !monitoring.Cancelled && targets.Count > 0)
+            {
+                OpenStarterGuardResponses(targets); return;
+            }
             try { Guard.ApplyMonitoringFailure(targets); }
             catch (Exception exception)
             {
@@ -558,7 +575,12 @@ namespace Daidatsugoku
         private void NextGuardOwner()
         {
             if (State == GameState.Result) return;
-            if (guardOwners.Count == 0) { FinishGuardTurn(); return; }
+            if (guardOwners.Count == 0)
+            {
+                if (starterGuardSnapshot != null) ApplyStarterGuardSnapshot();
+                else FinishGuardTurn();
+                return;
+            }
             int owner = guardOwners.Dequeue(); OpenGuardResponse(new TurnEvent(TurnEventKind.GuardCapture, owner, owner, captureTargets: guardTargets[owner].AsReadOnly()));
         }
         private void OpenGuardResponse(TurnEvent trigger)
@@ -571,6 +593,7 @@ namespace Daidatsugoku
         {
             if (guardEvent == null) return;
             var completed = guardEvent; guardEvent = null;
+            if (starterGuardSnapshot != null) { NextGuardOwner(); return; }
             if (!completed.Cancelled) Guard.ApplyMonitoringFailure(completed.CaptureTargets);
             Grid.RefreshPiecePositions(prisoners); if (!CheckVictory()) NextGuardOwner();
         }

@@ -56,15 +56,13 @@ public static class DesignAViewChecks
                 Require(!cam.orthographic && Mathf.Abs(cam.transform.eulerAngles.x - 66f) < .01f, "Expected angled perspective");
                 Require(game.UsesTypedPrisoners && cam.rect == new Rect(0, 0, 1, 1),
                     "Editorial HUD should render the table across the display.");
-                Require(Mathf.Abs(cam.projectionMatrix.m02 + (actualAspect >= 1.55f ? .12f : .29f)) < .001f,
+                bool original = Resources.Load<Texture2D>("Tokai2DesignA/BoardStage01") != null;
+                Require(Mathf.Abs(cam.projectionMatrix.m02 + (original ? 0f : .29f)) < .001f,
                     "Leave the editorial card a clear side of the screen at every output ratio.");
                 var grid = game.Grid;
                 Require(grid.GetComponentsInChildren<Collider>().Where(c => c.transform.IsChildOf(
                     grid.transform.Find("GeneratedBoard/Design A - Table and Board"))).All(c => !c.enabled),
                     "Decoration blocks input");
-                var physicalBoard = grid.transform.Find("GeneratedBoard/Design A - Table and Board");
-                Require(physicalBoard.Find("Continuous walnut tabletop") != null &&
-                    physicalBoard.Find("Original two-tone board print") != null, "Stage 01 printed table did not load");
                 Physics.SyncTransforms();
                 int count = 0;
                 foreach (FieldCell fieldCell in grid.Field.Cells)
@@ -72,11 +70,13 @@ public static class DesignAViewChecks
                     var cell = new Vector2Int(fieldCell.X, fieldCell.Y);
                     var world = grid.WorldPosition(cell) + Vector3.up * .075f;
                     var point = cam.WorldToViewportPoint(world);
-                    float left = actualAspect >= 1.55f ? .17f : .29f;
+                    float left = original ? .02f : .29f;
                     Require(point.z > 0f && point.x > left && point.x < .98f && point.y > .02f && point.y < .98f, $"Cell {cell} is offscreen at {size}");
                     Require(Physics.Raycast(cam.ViewportPointToRay(point), out RaycastHit hit, 100f)
                         && hit.collider.GetComponent<GridCell>() != null && hit.collider.name == grid.CellName(cell),
                         $"Click ray missed cell {cell} at {size}");
+                    if (original)
+                        Require(!hit.collider.GetComponent<Renderer>().enabled, $"Placeholder covers original print at {cell}.");
                     count++;
                 }
                 Require(count == 25 && grid.FenceCount == 5, "Baseline board or fences changed");

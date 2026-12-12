@@ -67,11 +67,39 @@ def media_url(s):
         raise Blocked("再現動画のURLが許可されたGitHub添付先ではありません")
     return s
 
+def evidence_video(run_dir, value, probe):
+    if not isinstance(value, str) or not value or Path(value).is_absolute():
+        raise Blocked("Unityの動画は実行フォルダからの相対パスで指定してください")
+    video = (run_dir / value).resolve()
+    if (not video.is_relative_to(run_dir.resolve()) or not video.is_file()
+        or video.suffix.lower() not in {".mp4", ".webm", ".mov"}
+        or not 0 < video.stat().st_size <= 100 * 1024 * 1024 or not probe(video)):
+        raise Blocked("有効な横長16:9のUnity動画が必要です")
+    return str(video)
+
+def is_landscape_video(info):
+    try:
+        stream = info["streams"][0]
+        width, height = stream["width"], stream["height"]
+        duration = float(info["format"]["duration"])
+        # Reject rotated portrait content in a landscape container and non-square pixels.
+        rotations = [int(entry.get("rotation", 0)) for entry in stream.get("side_data_list", [])]
+        rotations += [int(stream.get("tags", {}).get("rotate", 0))]
+        return (type(width) is int and type(height) is int and width > 0 and height > 0
+                and width * 9 == height * 16 and 0 < duration < float("inf")
+                and stream.get("sample_aspect_ratio") in (None, "N/A", "1:1")
+                and all(rotation % 360 == 0 for rotation in rotations))
+    except (KeyError, ValueError, TypeError, IndexError, AttributeError):
+        return False
+
 def unity_result(data, head, version, run_dir, probe):
     if not isinstance(data, dict) or data.get("head_sha") != head or data.get("editor_version") != version:
         raise Blocked("Unity証跡のコミットまたはEditorバージョンが一致しません")
     if data.get("mode") != "editor-play-mode" or data.get("executed") is not True:
         raise Blocked("Unity EditorのPlay Mode実行証跡がありません")
+    scope = data.get("capture_scope")
+    if scope not in {"game-view", "isolated-unity-editor"}:
+        raise Blocked("Unity Game Viewか専用Unity仮想画面からの録画を指定してください")
     scenarios = data.get("scenarios")
     issues = data.get("issues")
     if not isinstance(scenarios, list) or not scenarios or not isinstance(issues, list) or len(issues) > 20:
@@ -84,6 +112,7 @@ def unity_result(data, head, version, run_dir, probe):
         statuses.append(scenario["result"])
     if ("fail" in statuses) != bool(issues):
         raise Blocked("Unityの確認結果と不具合一覧が矛盾しています")
+    normal_video = evidence_video(run_dir, data.get("normal_video"), probe) if "pass" in statuses else None
     result = []
     seen = set()
     for item in issues:
@@ -93,14 +122,11 @@ def unity_result(data, head, version, run_dir, probe):
         if not isinstance(i, str) or not re.fullmatch(r"[A-Z0-9-]{1,45}", i) or i in seen:
             raise Blocked("不具合のIDが不正または重複しています")
         seen.add(i)
-        video = (run_dir / item.get("video", "")).resolve()
-        if (not video.is_relative_to(run_dir) or not video.is_file() or video.suffix.lower() not in {".mp4", ".webm", ".mov"}
-            or not 0 < video.stat().st_size <= 100 * 1024 * 1024 or not probe(video)):
-            raise Blocked(f"{i}: 再現動画がないか、有効な動画として読み取れません")
+        video = evidence_video(run_dir, item.get("video"), probe)
         item = {**{k: issue_text(item.get(k)) for k in ("title", "steps", "expected", "actual")},
                 "id": i, "video": str(video)}
         result.append(item)
-    return result
+    return result, normal_video, scope
 
 def eligible(pr, verify_only=False):
     head = pr["head"]
@@ -122,6 +148,8 @@ def run(a):
     uploader = Path(a.video_publisher).resolve(strict=True) if a.video_publisher else None
     if driver.is_relative_to(work) or (uploader and uploader.is_relative_to(work)):
         raise Blocked("Unityドライバーと動画公開ツールにPR内のコードは指定できません")
+    if a.publish_normal_video and not a.publish:
+        raise Blocked("正常動作動画の公開には --publish と --publish-normal-video の両方が必要です")
     if a.publish and not uploader:
         raise Blocked("PRへの反映には事前設定済みの動画公開ツールが必要です")
     out.mkdir(parents=True, exist_ok=False)
@@ -195,14 +223,18 @@ def run(a):
             raise Blocked("Unity実行が追跡対象を変更したため、証跡とコミットを結びつけられません")
         def probe(video):
             raw = invoke(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
-                          "stream=codec_type:format=duration", "-of", "json", str(video)], run_dir)
-            d = json.loads(raw)
-            return bool(d.get("streams")) and float(d.get("format", {}).get("duration", 0)) > 0
+                          "stream=width,height,sample_aspect_ratio:stream_tags=rotate:stream_side_data=rotation:format=duration",
+                          "-of", "json", str(video)], run_dir)
+            return is_landscape_video(json.loads(raw))
         result = get_json(run_dir / "unity.json")
-        failures = unity_result(result, head, version, run_dir, probe)
-        event("unity", head=head, version=version, scenarios=result["scenarios"], issues=failures)
+        failures, normal_video, scope = unity_result(result, head, version, run_dir, probe)
+        event("unity", head=head, version=version, scenarios=result["scenarios"], issues=failures,
+              normal_video=normal_video, capture_scope=scope)
+        if a.publish and (a.publish_normal_video or failures) and scope != "game-view":
+            raise Blocked("Unityの動画を公開するには Game View のみの録画が必要です")
         for item in failures:
             if a.publish:
+                unchanged(branch, remote)
                 url = media_url(invoke(adapter(uploader, a.pr, item["id"], item["video"]), run_dir, timeout=600))
                 unchanged(branch, remote)
                 post(f"## Unity 🐛 不具合報告 {item['id']}\n\nUnity {version} Play Mode / `{head}`\n\n"
@@ -217,10 +249,18 @@ def run(a):
                 git("push", "origin", f"{head}:refs/heads/{branch}")
                 if eligible(pr_live(), a.verify_only) != (branch, head):
                     raise Blocked("push後にPR先端を確認できません")
+            normal_link = ""
+            if a.publish_normal_video:
+                unchanged(branch, head)
+                url = media_url(invoke(adapter(uploader, a.pr, "UNITY-PASS-" + head[:12].upper(), normal_video),
+                                       run_dir, timeout=600))
+                unchanged(branch, head)
+                normal_link = f"\n\n[正常動作の確認動画]({url})"
             history = "\n".join(f"- {s} {label}" for s,label in previous_ids) or "- 修正なし"
             post(f"## PR品質チェック: 指摘なし\n\n対象: `{head}` / Unity {version} Editor Play Mode\n\n"
-                 f"### 修正履歴\n{history}\n\n### 実行した確認\n{scenarios}\n\n自動承認・マージはしていません。")
-            event("ready", head=head, published=a.publish)
+                 f"### 修正履歴\n{history}\n\n### 実行した確認\n{scenarios}{normal_link}\n\n自動承認・マージはしていません。")
+            event("ready", head=head, published=a.publish, normal_video=normal_video,
+                  normal_video_published=bool(normal_link))
             print(f"READY {head}; {'published' if a.publish else 'local only'}")
             return
         if a.verify_only:
@@ -253,6 +293,8 @@ def main():
     p.add_argument("--video-publisher")
     p.add_argument("--max-fixes", type=int, choices=range(1, 6), default=3)
     p.add_argument("--verify-only", action="store_true", help="do not modify an immutable promotion snapshot")
+    p.add_argument("--publish-normal-video", action="store_true",
+                   help="also publish a checked Game View clip (requires --publish and explicit approval)")
     p.add_argument("--publish", action="store_true", help="push to the existing PR head and post evidence; never merge")
     a = p.parse_args()
     if a.pr < 1:

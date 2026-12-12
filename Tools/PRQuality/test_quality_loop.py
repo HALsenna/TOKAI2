@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 from unity_driver_linux import parse_results
-from quality_loop import Blocked, eligible, media_url, reviewed, run, unity_result
+from quality_loop import Blocked, eligible, is_landscape_video, media_url, reviewed, run, unity_result
 
 HEAD = "a" * 40
 VERSION = "6000.6.6f1"
@@ -15,7 +15,8 @@ class GateTest(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.path = Path(self.temp.name).resolve()
-        self.result = {"head_sha": HEAD, "editor_version": VERSION, "mode": "editor-play-mode",
+        (self.path / "pass.mp4").write_bytes(b"mock playable video")
+        self.result = {"capture_scope": "game-view", "normal_video": "pass.mp4", "head_sha": HEAD, "editor_version": VERSION, "mode": "editor-play-mode",
                        "executed": True, "scenarios": [{"name": "scene smoke test", "result": "pass"}], "issues": []}
 
     def check(self, **updates):
@@ -27,7 +28,7 @@ class GateTest(unittest.TestCase):
                             "actual": "Error", "video": video}]}
 
     def test_happy_path_requires_actual_editor_run_claim(self):
-        self.assertEqual(self.check(), [])
+        self.assertEqual(self.check(), ([], str(self.path / "pass.mp4"), "game-view"))
         for updates in ({"executed": False}, {"mode": "static"}, {"head_sha": "b"*40},
                         {"editor_version": "2022.3"}, {"scenarios": []}):
             with self.assertRaises(Blocked):
@@ -51,13 +52,29 @@ class GateTest(unittest.TestCase):
 
     def test_failure_remains_open_even_with_valid_video(self):
         (self.path / "mock.mp4").write_bytes(b"test injected a successful video probe")
-        self.assertEqual(self.check(**self.failed("mock.mp4"))[0]["id"], "UNITY-1")
+        self.assertEqual(self.check(**self.failed("mock.mp4"))[0][0]["id"], "UNITY-1")
 
     def test_result_requires_pass_or_failure_scenarios_with_consistent_issues(self):
         with self.assertRaises(Blocked):
             self.check(scenarios=[{"name": "rotation", "result": "fail"}])
         with self.assertRaises(Blocked):
             self.check(scenarios=[{"name": "rotation", "result": "skipped"}])
+
+    def test_success_requires_safe_normal_video(self):
+        for updates in ({"normal_video": None}, {"normal_video": "absent.mp4"},
+                        {"normal_video": "../other.mp4"}, {"capture_scope": "desktop"}):
+            with self.assertRaises(Blocked):
+                self.check(**updates)
+
+    def test_recording_geometry(self):
+        valid = {"width": 1280, "height": 720, "sample_aspect_ratio": "1:1"}
+        self.assertTrue(is_landscape_video({"streams": [valid], "format": {"duration": "3.4"}}))
+        for stream in ({"width": 720, "height": 1280},
+                       {"width": 1024, "height": 640},
+                       {**valid, "side_data_list": [{"rotation": 90}]},
+                       {**valid, "sample_aspect_ratio": "2:1"}):
+            self.assertFalse(is_landscape_video({"streams": [stream], "format": {"duration": "3.4"}}))
+        self.assertFalse(is_landscape_video({"streams": [valid], "format": {"duration": "0"}}))
 
     def test_review_must_be_explicitly_clear(self):
         self.assertEqual(reviewed({"findings": []}), [])
@@ -145,14 +162,19 @@ class GateTest(unittest.TestCase):
                 return ""
             if argv[0] == str(driver):
                 unity_shas.append(argv[2])
-                d = {"head_sha": argv[2], "editor_version": argv[3], "mode": "editor-play-mode",
+                (Path(argv[4]) / "pass.mp4").write_bytes(b"mock playable clip")
+                d = {"capture_scope": "game-view", "normal_video": "pass.mp4",
+                     "head_sha": argv[2], "editor_version": argv[3], "mode": "editor-play-mode",
                      "executed": True, "scenarios":[{"name":"Test","result":"pass"}], "issues":[]}
                 (Path(argv[4]) / "unity.json").write_text(json.dumps(d))
                 return ""
+            if argv[0] == "ffprobe":
+                return json.dumps({"streams": [{"width": 1280, "height": 720}], "format": {"duration": "3"}})
             raise AssertionError(argv)
 
         args = argparse.Namespace(pr=6, worktree=str(work), evidence=str(evidence), unity_driver=str(driver),
-                                  video_publisher=None, publish=False, verify_only=False, max_fixes=3)
+                                  video_publisher=None, publish=False, publish_normal_video=False,
+                                  verify_only=False, max_fixes=3)
         with patch("quality_loop.invoke", side_effect=fake):
             run(args)
         self.assertEqual(reviewed_shas, [HEAD, fixed])
@@ -160,6 +182,8 @@ class GateTest(unittest.TestCase):
         rows = [json.loads(line) for line in (evidence / "history.jsonl").read_text().splitlines()]
         self.assertEqual([r["event"] for r in rows], ["review","unity","fix","review","unity","ready"])
         self.assertEqual(rows[-1]["head"], fixed)
+        self.assertTrue(Path(rows[-1]["normal_video"]).is_file())
+        self.assertFalse(rows[-1]["normal_video_published"])
 
 if __name__ == "__main__":
     unittest.main()

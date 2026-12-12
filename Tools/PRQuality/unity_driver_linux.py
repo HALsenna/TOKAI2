@@ -67,7 +67,7 @@ def run(work, sha, version, out):
     try:
         with tempfile.TemporaryFile() as endpoint:
             server = subprocess.Popen(["Xvfb", "-displayfd", str(endpoint.fileno()), "-screen", "0",
-                                       "1280x800x24", "-nolisten", "tcp", "-noreset"],
+                                       "1280x720x24", "-nolisten", "tcp", "-noreset"],
                                       pass_fds=(endpoint.fileno(),), env=env)
             for _ in range(100):
                 endpoint.seek(0)
@@ -83,7 +83,7 @@ def run(work, sha, version, out):
                                           stderr=subprocess.DEVNULL)
         with (out / "recording.log").open("wb") as record_log:
             recorder = subprocess.Popen(["ffmpeg", "-hide_banner", "-nostats", "-loglevel", "warning",
-                                         "-f", "x11grab", "-framerate", "12", "-video_size", "1280x800",
+                                         "-f", "x11grab", "-framerate", "12", "-video_size", "1280x720",
                                          "-i", env["DISPLAY"] + ".0", "-an", "-c:v", "libx264",
                                          "-preset", "veryfast", "-pix_fmt", "yuv420p", "-crf", "27",
                                          "-movflags", "+faststart", str(movie)], stdin=subprocess.PIPE,
@@ -114,13 +114,12 @@ def run(work, sha, version, out):
         content = log.read_text(encoding="utf-8", errors="replace")
         if not re.search(r"Initialize engine version:\s*" + re.escape(version) + r"(?:\s|$)", content):
             raise RuntimeError("The actual launched Editor version could not be verified in the log")
-        if issues:
-            if not movie.is_file() or movie.stat().st_size < 4096:
-                raise RuntimeError("Unity failed, but a usable Editor recording was not produced")
-        else:
-            movie.unlink(missing_ok=True)
+        if not movie.is_file() or movie.stat().st_size < 4096:
+            raise RuntimeError("Unity ran, but a usable Editor recording was not produced")
         (out / "unity.json").write_text(json.dumps({"head_sha": sha, "editor_version": version, "started": started,
-             "mode": "editor-play-mode", "executed": True, "scenarios": scenarios, "issues": issues},
+             "mode": "editor-play-mode", "executed": True, "scenarios": scenarios, "issues": issues,
+             "capture_scope": "isolated-unity-editor",
+             "normal_video": movie.name if any(s["result"] == "pass" for s in scenarios) else None},
              indent=2), encoding="utf-8")
     finally:
         end(recorder, True)
